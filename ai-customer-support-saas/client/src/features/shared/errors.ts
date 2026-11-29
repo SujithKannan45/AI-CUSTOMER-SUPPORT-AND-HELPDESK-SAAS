@@ -16,7 +16,11 @@ export type ReadResource =
   | 'ticket'
   | 'inbox'
   | 'conversation'
-  | 'messages';
+  | 'messages'
+  | 'documents'
+  | 'document'
+  | 'aiIndex'
+  | 'aiActivity';
 
 export interface ReadErrorCopy {
   readonly message: string;
@@ -40,6 +44,14 @@ const FORBIDDEN: Record<ReadResource, string> = {
     'Conversations are not available to your role in this workspace. Ask a workspace administrator for access.',
   messages:
     'Messages are not available to your role in this workspace. Ask a workspace administrator for access.',
+  documents:
+    'Documents are not available to your role in this workspace. Ask a workspace administrator for access.',
+  document:
+    'Documents are not available to your role in this workspace. Ask a workspace administrator for access.',
+  aiIndex:
+    'AI indexing status is not available to your role in this workspace. Ask a workspace administrator for access.',
+  aiActivity:
+    'AI usage metrics are not available to your role in this workspace. Ask a workspace administrator for access.',
 };
 
 const NOT_FOUND: Record<ReadResource, string> = {
@@ -51,6 +63,10 @@ const NOT_FOUND: Record<ReadResource, string> = {
   conversation:
     'This conversation does not exist in the current workspace, or its ticket was archived.',
   messages: 'This conversation does not exist in the current workspace, or its ticket was archived.',
+  documents: 'This workspace could not be found or is no longer available to your account.',
+  document: 'This document does not exist in the current workspace, or was deleted.',
+  aiIndex: 'This workspace could not be found or is no longer available to your account.',
+  aiActivity: 'This workspace could not be found or is no longer available to your account.',
 };
 
 export function describeReadError(error: unknown, resource: ReadResource): ReadErrorCopy {

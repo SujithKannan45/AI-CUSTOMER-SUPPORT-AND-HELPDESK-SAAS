@@ -1,4 +1,4 @@
-# Frontend architecture, design system, auth UI & dashboard (Prompts 19–21)
+# Frontend architecture, design system, auth UI, dashboard, inbox, knowledge base & AI (Prompts 19–24)
 
 This document describes the React application as it exists today. It is a
 maintainer's guide, not a roadmap: every path, token and behaviour named here is
@@ -361,7 +361,7 @@ The backend really implements recovery, so the UI does too:
   server's password policy (8–128 chars, letter + digit) and confirmation
   match. On success it returns to `/login` with a one-time success notice.
 - Registration and email verification screens are **not** part of Prompt 20
-  (see §18).
+  (see §20).
 
 ### Session lifecycle
 
@@ -500,7 +500,7 @@ the three reads with `Promise.all` and has no cache library:
 There is still no React Query: the dashboard is the only server-data surface
 with overlapping-request risk today, and the sequence guard plus typed service
 covers it without a new dependency. When ticket/inbox lists land, revisit that
-decision centrally (see §14).
+decision centrally (see §16).
 
 ### Date ranges
 
@@ -802,14 +802,16 @@ removed by a refresh still animates out. Every animated component reads
 motion; selection, sending and navigation are never communicated by motion
 alone (`aria-current`, text, focus rings carry the meaning).
 
-Framer Motion is imported by exactly the two components that need
-`AnimatePresence`/variants (`conversation-list.tsx`, `message-list.tsx`), both
-inside the lazily loaded `/inbox` page, plus the type-only presets module. The
-shell (`PageTransition`) and every dialog use CSS keyframes instead, so the
-library is a route chunk rather than entry-bundle weight: the production entry
-chunk fell from 538.86 kB (172.73 kB gzip) to 415.16 kB (131.20 kB gzip), and
-`inbox.page` carries the 124 kB (40 kB gzip) library for the route that uses it.
-No animation dependency was added or removed.
+Framer Motion is imported only inside lazily loaded routes: the two inbox
+components that need `AnimatePresence`/variants (`conversation-list.tsx`,
+`message-list.tsx`) and the AI playground (`agent-playground.tsx`, Prompt 24).
+The shell (`PageTransition`) and every dialog use CSS keyframes instead, so the
+library is route-chunk weight rather than entry-bundle weight. After Prompt 24
+the production entry chunk is 416.27 kB (131.58 kB gzip; the +1.1 kB over the
+415.16 kB Post-23 figure is the multipart/download HTTP-client path), Vite emits
+one shared `motion` chunk of 127.40 kB (42.00 kB gzip) that only `/inbox` and
+`/ai` load, and both the entry and `knowledge-base.page` source maps contain **0**
+framer modules. No animation dependency was added or removed.
 
 ### Known gaps (inbox)
 
@@ -824,7 +826,168 @@ No animation dependency was added or removed.
 
 ---
 
-## 13. API client
+## 13. Knowledge base UI (Prompt 24)
+
+`/knowledge-base` (`client/src/pages/knowledge-base.page.tsx`) is a lazily
+loaded route; the sidebar's "Knowledge base" entry is now enabled. It manages
+the workspace's document SOURCES — the files the retrieval pipeline can index.
+
+### Components and data flow
+
+`features/knowledge-base/`:
+
+| File | Role |
+| --- | --- |
+| `types.ts` | DTO mirrors: status/extraction enums, the six media types, list/detail payloads, upload bounds |
+| `document.service.ts` | Every document request (list, detail, multipart upload, download, reprocess, delete) |
+| `article.service.ts` | One read: resolve the title of an attached KB article |
+| `use-documents.ts` | Sequence-guarded, tenant-keyed list hook (`enabled` avoids doomed reads) |
+| `use-document-overview.ts` | Five `limit=1` list reads → exact per-status totals |
+| `format.ts` | Status label/tone maps, media labels, byte formatting |
+| `components/knowledge-base-stats.tsx` | Overview counts (all-or-nothing, server totals) |
+| `components/knowledge-base-filters.tsx` | Search + processing + extraction filters |
+| `components/document-table.tsx` | Rows, status badges, supported actions |
+| `components/document-upload-dialog.tsx` | Pre-validation, indeterminate upload, safe errors |
+| `components/document-detail-dialog.tsx` | Detail read, extracted text, attached-article title |
+| `components/document-status-badges.tsx` | Text + colour status pills |
+
+### Endpoints consumed
+
+| Method | Path | Permission | Used for |
+| --- | --- | --- | --- |
+| GET | `/workspaces/:id/files` | `document.view` | List: `page`, `limit` (default 20, max 50), `status`, `extractionStatus`, `articleId`, `search`; newest first |
+| GET | `/workspaces/:id/files/:fileId` | `document.view` | Detail incl. bounded `extractedText` |
+| GET | `/workspaces/:id/files/:fileId/download` | `document.view` | Authenticated bytes → blob saved under the original filename |
+| POST | `/workspaces/:id/files` | `document.manage` | Multipart upload, field `file` (optional `articleId`) |
+| POST | `/workspaces/:id/files/:fileId/reprocess` | `document.manage` | Re-arm text extraction (202 semantics) |
+| DELETE | `/workspaces/:id/files/:fileId` | `document.manage` | Purge bytes + extracted text; metadata soft-stamped |
+| POST | `/workspaces/:id/rag/documents/:fileId/index` | `rag.index` | Index/reindex this document for retrieval |
+| GET | `/workspaces/:id/knowledge-base/articles/:articleId` | `kb.view` | Title of an attached article (never a raw id) |
+
+### Permissions
+
+The UI mirror (`workspace-permissions.ts`) now carries `document.view`,
+`document.manage`, `rag.view`, `rag.index` and `agent.ask`, matching the server
+registry exactly:
+
+- `document.view` — owner/admin/agent. **Viewer does not hold it**, so the page
+  shows an access explanation and fires no request at all.
+- `document.manage` — owner/admin/agent: upload, reprocess, delete.
+- `rag.index` — owner/admin only: the "Index for AI" action is hidden for
+  agents (the RAG endpoints are administration).
+- `kb.view` — all roles: only used for the attached-article title lookup.
+
+The server re-authorizes every call; the mirror only decides whether a control
+is rendered.
+
+### Counts
+
+There is no aggregate document endpoint. Each overview figure is the documents
+API's own `total` for a `limit=1` filtered read (total, COMPLETED, PROCESSING,
+PENDING, FAILED), i.e. a complete workspace count rather than a tally of the
+visible page. If any of the five reads fails, the panel reports "Document counts
+unavailable" and shows no partial figures.
+
+### Upload constraints
+
+- Closed allowlist (server registry): PDF, DOCX, TXT, Markdown, CSV, JSON.
+- One file per request; the client mirrors the server's default 10 MiB cap
+  (`FILE_UPLOAD_MAX_BYTES`) and shows the server's own 413 message when the
+  deployment limit differs.
+- The server sniffs the real bytes, so a renamed file is still rejected (415).
+- The transport is `fetch` with no upload-progress events, so the dialog shows
+  an honest indeterminate "Uploading…" state — never a fabricated percentage.
+- Duplicate submission is guarded in-flight and by a disabled button; success
+  closes the dialog, toasts, resets to page one and re-reads the list.
+- Extraction runs asynchronously server-side, so a new file appears as PENDING.
+
+### Documented limitations of this surface
+
+- The list API has no sort parameter: newest-first is the only order, and no
+  sort control is offered.
+- Delete is terminal (bytes purged, metadata kept for audit); there is no
+  archive/restore endpoint, so none is offered.
+- The upload API accepts an optional `articleId`, but there is no article picker
+  in this prompt, so the UI uploads standalone documents.
+- Knowledge-base ARTICLE authoring (categories, drafts, publish, revisions,
+  Prompt 11 APIs) is outside Prompt 24's document-management scope; only the
+  single-article title read is used.
+
+---
+
+## 14. AI management UI (Prompt 24)
+
+`/ai` (`client/src/pages/ai.page.tsx`, lazy chunk) is the AI management surface;
+the sidebar's "AI assistant" entry is now enabled. It composes only reads the
+backend actually exposes.
+
+### Components
+
+`features/ai/`: `types.ts` (RAG + agent DTO mirrors), `rag.service.ts`,
+`agent.service.ts`, `use-rag-status.ts`, `use-rag-chunks.ts`,
+`use-ai-activity.ts`, and `components/{ai-status-panel, ai-configuration-panel,
+ai-activity-panel, chunk-inventory, agent-playground}.tsx`.
+
+### Endpoints consumed
+
+| Method | Path | Permission | Used for |
+| --- | --- | --- | --- |
+| GET | `/workspaces/:id/rag/status` | `rag.view` | Provider/model/dimensions/store, chunk counts, ineligible sources |
+| GET | `/workspaces/:id/rag/chunks` | `rag.view` | Passage inventory (`page`, `limit`, `sourceType`, `embeddingStatus`) — no text, no vectors |
+| DELETE | `/workspaces/:id/rag/sources/:sourceType/:sourceId` | `rag.index` | Purge one source's indexed passages (confirmed) |
+| POST | `/workspaces/:id/agent/ask` | `agent.ask` | Playground question (`question` only) |
+| GET | `/workspaces/:id/analytics/overview?range=30d` | `analytics.view` | AI outcome counts (`ai` block) |
+
+### Visibility by role
+
+- **Owner/admin** — activity metrics, retrieval status, read-only configuration
+  facts, passage inventory with purge, and the playground.
+- **Agent** — playground plus an explanation that indexing/configuration
+  details require workspace administration. No RAG/analytics request is fired
+  (`rag.view`/`analytics.view` are owner/admin), and no purge control exists.
+- **Viewer** — an access explanation only; no request is fired (viewer holds
+  none of `rag.view`, `analytics.view`, `agent.ask`).
+
+### Playground semantics
+
+The request deliberately omits `conversationId`. A knowledge-only ask writes no
+message, touches no ticket and evaluates no escalation rules, which is what
+makes it a test surface; the UI says so. Both server outcomes are rendered as
+returned:
+
+- `ANSWERED` — answer, validated citations (article title/document filename),
+  model, top score, retrieved passage count and provider-reported token usage.
+- `ABSTAINED` — the machine reason (e.g. `NO_KNOWLEDGE`, `LOW_RELEVANCE`) with an
+explanation, plus the same measured signals.
+
+403/429/503 failures use status-derived copy; a failed question is kept in the
+composer. Duplicate submission is blocked while a request is in flight.
+
+### AI configuration — backend limitation
+
+There is **no workspace AI configuration model or endpoint**. The agent's system
+prompt is fixed in `agent.prompts.ts`; retrieval policy (minimum passages, score
+floor, context caps), the chat provider and the embedding provider are
+deployment environment values. The UI therefore renders a read-only panel that
+states this and shows only the representation facts `/rag/status` already
+returns — no editable control pretends to persist anything, and no credential,
+hidden prompt or internal reasoning is displayed.
+
+### Documented limitations of this surface
+
+- No prompt/instruction editor, model selection, confidence thresholds or
+  escalation settings (no backend contract).
+- No dedicated AI usage endpoint: counts come from the analytics overview and
+  are window-scoped (last 30 days), which the panel states.
+- No article-indexing UI (article authoring is out of scope); documents are
+  indexed from `/knowledge-base`.
+- No per-conversation AI testing: that would require `conversationId` and could
+  evaluate escalation/handoff rules, so it is not repurposed as a playground.
+- Chunk text and embedding vectors are not exposed by the API by design.
+
+---
+
+## 15. API client
 
 `services/http-client.service.ts` is the only module that calls `fetch`.
 
@@ -856,7 +1019,7 @@ thin typed wrappers; components never build URLs.
 
 ---
 
-## 14. State management
+## 16. State management
 
 | State | Where | Why |
 | --- | --- | --- |
@@ -877,7 +1040,7 @@ API does not change.
 
 ---
 
-## 15. Responsive & accessibility conventions
+## 17. Responsive & accessibility conventions
 
 - Mobile-first utility classes; breakpoints used: `sm`, `md`, `lg`.
 - Every interactive control is a real `button`/`a`/`input` with an accessible
@@ -894,7 +1057,7 @@ API does not change.
 
 ---
 
-## 16. Tests
+## 18. Tests
 
 ```bash
 npm run test --workspace client      # vitest run
@@ -904,7 +1067,7 @@ npm run test:watch --workspace client
 Configuration: `client/vitest.config.ts` (jsdom, React plugin, `@` alias,
 `src/test/setup.ts`). Tests live next to the code as `*.test.ts(x)`.
 
-Covered today (238 tests, 41 files):
+Covered today (279 tests, 44 files):
 
 - `Button` — label, variants, loading/disabled, click, keyboard activation.
 - `Modal` — portal/ARIA, focus in, Escape, close button, Tab containment.
@@ -984,6 +1147,23 @@ Covered today (238 tests, 41 files):
   API, failed send keeping the draft, viewer and non-assigned-agent read-only
   states, server-side search/filters, pagination clearing the selection,
   workspace switch dropping the selected thread, header ticket/customer links.
+- Document service — list query construction (filters, truncated search,
+  encoded ids), multipart `FormData` with the `file` field and optional
+  `articleId`, reprocess/download/delete routes, abort-signal forwarding.
+- `KnowledgeBasePage` — rows and complete per-status counts, loading, empty,
+  retryable error, 403, viewer no-request state, debounced server search,
+  processing/extraction filters, server pagination, failed extraction rendering,
+  upload type/size validation before any request, successful upload + list
+  refresh, upload failure kept in the dialog, detail read with extracted text,
+  attached-article title resolution, confirmed delete, reprocess, index outcome,
+  agent action visibility, authenticated download, workspace switch without
+  stale rows.
+- `AiPage` — retrieval/indexing facts, 30-day AI activity from the analytics
+  overview, passage inventory with server filters, confirmed purge + status
+  refresh, retryable status failure, configuration limitation copy, playground
+  answer with citations/model/token evidence, abstention reason, duplicate-submit
+  guard, provider-failure copy with the question retained, agent scoping
+  (playground only, no RAG/analytics read), viewer access with no requests.
 - Theme utilities — resolution and DOM application.
 
 Not covered: pixel-level visual regressions, and automated end-to-end tests of
@@ -993,7 +1173,7 @@ actual Prompt 18 endpoints and real ticket records.
 
 ---
 
-## 17. Extending the frontend (Prompts 24–25)
+## 19. Extending the frontend (Prompt 25)
 
 1. **Add the route** in `route-paths.ts`, the page in `features/<domain>/pages/`
    and a child route under `AppLayout` (`lazy()`), then enable the nav entry.
@@ -1014,7 +1194,7 @@ actual Prompt 18 endpoints and real ticket records.
 
 ---
 
-## 18. Known limitations
+## 20. Known limitations
 
 - **Signup and email-verification screens are not implemented.** The backend
   supports `POST /auth/register` and `POST /auth/verify-email`; no UI was built
@@ -1042,10 +1222,32 @@ actual Prompt 18 endpoints and real ticket records.
   workspace timezone string is not used for bucketing (server limitation).
 - **Workspace settings/rename UI is not included** (the `PATCH /workspaces/:id`
   backend route exists; settings screens belong to a later prompt).
-- **Escalations, knowledge base, AI, settings and a separate analytics report
-  page have no routes yet**; their nav entries are `aria-disabled` so nothing
-  404s. Customers, tickets and the conversation inbox are live at `/customers`,
-  `/tickets` and `/inbox`; the analytics *dashboard* is `/dashboard`.
+- **Escalations, settings and a separate analytics report page have no routes
+  yet**; their nav entries are `aria-disabled` so nothing 404s. Customers,
+  tickets, the conversation inbox, the knowledge base and AI management are live
+  at `/customers`, `/tickets`, `/inbox`, `/knowledge-base` and `/ai`; the
+  analytics *dashboard* is `/dashboard`.
+- **Knowledge-base article authoring has no UI.** The Prompt 11 article and
+  category APIs (create/edit/publish/archive/revisions) exist, but Prompt 24
+  scopes the knowledge-base surface to document management; only the single
+  article read is consumed, to label a document's attach-point.
+- **The document list has no sort control** — the API accepts no sort parameter
+  and always returns newest first — and deletion is terminal (bytes purged,
+  metadata retained) with no archive/restore endpoint.
+- **Upload has no byte-level progress** (the transport is `fetch`) and no
+  article picker, although the API supports an optional `articleId`. The client
+  size check mirrors the server default (10 MiB); the server's 413 remains
+  authoritative when a deployment overrides `FILE_UPLOAD_MAX_BYTES`.
+- **There is no AI configuration endpoint**, so model selection, workspace
+  instructions/prompt editing, confidence thresholds and escalation settings
+  are read-only deployment facts (or not exposed at all). The `/ai` page says so
+  instead of pretending to save settings.
+- **AI usage is windowed.** The only source is
+  `analytics/overview?range=30d` → `ai`; there is no lifetime total, and the
+  metrics require `analytics.view` (owner/admin).
+- **Article indexing has no UI** and per-conversation AI testing is not exposed:
+  `agent/ask` with a `conversationId` can evaluate escalation/handoff rules, so
+  the playground stays knowledge-only.
 - **No ticket-creation form.** `POST …/tickets` exists and is permitted for
   owner/admin/agent, but Prompt 22 scopes the ticket UI to listing, detail and
   the status/priority/resolve/reopen actions. Ticket editing (subject,

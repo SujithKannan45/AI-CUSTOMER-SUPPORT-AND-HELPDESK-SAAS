@@ -17,6 +17,8 @@ export const ROUTES = {
   /** Route pattern; build real links with `ticketPath()`. */
   ticketDetail: '/tickets/:ticketId',
   inbox: '/inbox',
+  knowledgeBase: '/knowledge-base',
+  ai: '/ai',
 } as const;
 
 export type AppRoute = (typeof ROUTES)[keyof typeof ROUTES];

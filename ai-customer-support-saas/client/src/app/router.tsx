@@ -29,6 +29,12 @@ const TicketDetailPage = lazy(() =>
 const InboxPage = lazy(() =>
   import('@/pages/inbox.page').then((module) => ({ default: module.InboxPage })),
 );
+const KnowledgeBasePage = lazy(() =>
+  import('@/pages/knowledge-base.page').then((module) => ({ default: module.KnowledgeBasePage })),
+);
+const AiPage = lazy(() =>
+  import('@/pages/ai.page').then((module) => ({ default: module.AiPage })),
+);
 
 /**
  * Route map.
@@ -43,6 +49,10 @@ const InboxPage = lazy(() =>
  *   request.
  * - `/inbox` (Prompt 23) is workspace-scoped too; its conversation selection is
  *   page state that resets when the workspace changes.
+ * - `/knowledge-base` and `/ai` (Prompt 24) read only document/RAG/agent
+ *   endpoints; each page is its own lazy chunk so the AI playground (the only
+ *   consumer of framer-motion outside the inbox) never reaches the entry
+ *   bundle.
  */
 const router = createBrowserRouter([
   { path: ROUTES.login, element: <LoginPage /> },
@@ -72,6 +82,8 @@ const router = createBrowserRouter([
       { path: 'tickets', element: <TicketsPage /> },
       { path: 'tickets/:ticketId', element: <TicketDetailPage /> },
       { path: 'inbox', element: <InboxPage /> },
+      { path: 'knowledge-base', element: <KnowledgeBasePage /> },
+      { path: 'ai', element: <AiPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

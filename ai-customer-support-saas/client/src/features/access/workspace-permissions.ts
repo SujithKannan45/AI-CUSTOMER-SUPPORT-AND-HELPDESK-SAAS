@@ -10,8 +10,9 @@ import type { WorkspaceRole } from '@/features/workspace/types';
  * deny any action this table would allow. Keep it in sync when the registry
  * changes; a stale table can only hide a permitted control, never grant one.
  *
- * Read access (`customer.view`, `ticket.view`) is held by all four roles, so
- * there is no read gate here.
+ * `customer.view` / `ticket.view` / `kb.view` are held by all four roles, so
+ * those reads have no gate here. `document.view` is NOT held by viewer, so the
+ * knowledge-base surface does gate its reads on the mirrored permission.
  */
 export type UiPermission =
   | 'customer.create'
@@ -20,7 +21,12 @@ export type UiPermission =
   | 'ticket.update'
   | 'ticket.assign'
   | 'conversation.reply'
-  | 'analytics.view';
+  | 'analytics.view'
+  | 'document.view'
+  | 'document.manage'
+  | 'rag.view'
+  | 'rag.index'
+  | 'agent.ask';
 
 const ROLE_GRANTS: { readonly [K in WorkspaceRole]: readonly UiPermission[] } = {
   owner: [
@@ -31,6 +37,11 @@ const ROLE_GRANTS: { readonly [K in WorkspaceRole]: readonly UiPermission[] } = 
     'ticket.assign',
     'conversation.reply',
     'analytics.view',
+    'document.view',
+    'document.manage',
+    'rag.view',
+    'rag.index',
+    'agent.ask',
   ],
   admin: [
     'customer.create',
@@ -40,8 +51,20 @@ const ROLE_GRANTS: { readonly [K in WorkspaceRole]: readonly UiPermission[] } = 
     'ticket.assign',
     'conversation.reply',
     'analytics.view',
+    'document.view',
+    'document.manage',
+    'rag.view',
+    'rag.index',
+    'agent.ask',
   ],
-  agent: ['ticket.create', 'ticket.update', 'conversation.reply'],
+  agent: [
+    'ticket.create',
+    'ticket.update',
+    'conversation.reply',
+    'document.view',
+    'document.manage',
+    'agent.ask',
+  ],
   viewer: [],
 };
 

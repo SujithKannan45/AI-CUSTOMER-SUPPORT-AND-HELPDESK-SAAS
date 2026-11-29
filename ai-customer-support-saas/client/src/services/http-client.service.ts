@@ -66,7 +66,13 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
   readonly method?: HttpMethod;
+  /** JSON payload — serialized and sent with `Content-Type: application/json`. */
   readonly body?: unknown;
+  /**
+   * Multipart payload (file uploads). When present it is sent as-is so the
+   * browser composes the boundary header itself; `body` is then ignored.
+   */
+  readonly formData?: FormData;
   /** Caller cancellation (component unmount, stale request). */
   readonly signal?: AbortSignal;
   /** Skips the transparent refresh-and-retry (auth refresh/logout calls). */
@@ -126,9 +132,12 @@ function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): {
 }
 
 async function send(path: string, options: InternalRequestOptions): Promise<Response> {
+  const isMultipart = options.formData !== undefined;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    // Never set a JSON content type for multipart: the boundary must come from
+    // the browser, and the server rejects a mislabelled body as malformed.
+    ...(options.body !== undefined && !isMultipart ? { 'Content-Type': 'application/json' } : {}),
     ...options.headers,
   };
 
@@ -136,6 +145,11 @@ async function send(path: string, options: InternalRequestOptions): Promise<Resp
   if (token !== null) headers['Authorization'] = `Bearer ${token}`;
 
   const { signal, dispose } = withTimeout(options.signal, options.timeoutMs ?? clientEnv.requestTimeoutMs);
+  const payload: BodyInit | undefined = isMultipart
+    ? options.formData
+    : options.body !== undefined
+      ? JSON.stringify(options.body)
+      : undefined;
 
   try {
     return await fetch(buildUrl(path), {
@@ -143,7 +157,7 @@ async function send(path: string, options: InternalRequestOptions): Promise<Resp
       headers,
       credentials: 'include',
       signal,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(payload !== undefined ? { body: payload } : {}),
     });
   } catch (cause) {
     const abortedByCaller = options.signal?.aborted === true;
@@ -247,6 +261,36 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return (isSuccessEnvelope(body) ? body.data : body) as T;
 }
 
+/**
+ * Authenticated binary download. Same 401 refresh-and-retry contract as
+ * `apiRequest`; the response is returned as a `Blob` (the document download
+ * route answers `application/octet-stream`, never JSON).
+ */
+export async function apiDownload(
+  path: string,
+  options: Omit<RequestOptions, 'method' | 'body' | 'formData'> = {},
+): Promise<Blob> {
+  const internal: InternalRequestOptions = { ...options, method: 'GET' };
+  let response = await send(path, internal);
+
+  if (response.status === 401 && internal.skipAuthRefresh !== true && internal.hasRetried !== true) {
+    const refreshed = await ensureFreshAccessToken();
+    if (refreshed) {
+      response = await send(path, { ...internal, hasRetried: true });
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+      notifyAuthFailure();
+    }
+    throw await toApiError(response);
+  }
+
+  return response.blob();
+}
+
 /** Thin typed wrapper used by every feature service. */
 export const httpClient = {
   get<T>(path: string, options?: Omit<RequestOptions, 'method' | 'body'>): Promise<T> {
@@ -254,6 +298,16 @@ export const httpClient = {
   },
   post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
     return apiRequest<T>(path, { ...options, method: 'POST', ...(body !== undefined ? { body } : {}) });
+  },
+  postForm<T>(
+    path: string,
+    formData: FormData,
+    options?: Omit<RequestOptions, 'method' | 'body' | 'formData'>,
+  ): Promise<T> {
+    return apiRequest<T>(path, { ...options, method: 'POST', formData });
+  },
+  download(path: string, options?: Omit<RequestOptions, 'method' | 'body' | 'formData'>): Promise<Blob> {
+    return apiDownload(path, options);
   },
   put<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
     return apiRequest<T>(path, { ...options, method: 'PUT', ...(body !== undefined ? { body } : {}) });

@@ -1,6 +1,18 @@
 import type { AuthSessionPayload, PublicUser } from '@/features/auth/types';
 import { useSessionStore } from '@/features/auth/auth.store';
-import type { DashboardAnalytics, TicketStatusCounts } from '@/features/analytics/types';
+import type { DashboardAnalytics, OverviewPayload, TicketStatusCounts } from '@/features/analytics/types';
+import type {
+  AgentAbstained,
+  AgentAnswered,
+  AgentAnswer,
+  RagChunkDto,
+  RagChunkListPayload,
+  RagStatus,
+} from '@/features/ai/types';
+import type {
+  DocumentDto,
+  DocumentListPayload,
+} from '@/features/knowledge-base/types';
 import type {
   CustomerDto,
   CustomerListPayload,
@@ -75,6 +87,8 @@ export interface DashboardFixtureOptions {
   createdTrend?: readonly number[];
   resolvedTrend?: readonly number[];
   empty?: boolean;
+  /** Partial override for the overview's AI outcome block. */
+  ai?: Partial<OverviewPayload['ai']>;
 }
 
 /**
@@ -170,6 +184,7 @@ export function makeDashboardAnalytics(options: DashboardFixtureOptions = {}): D
         citationBackedAnswers: 0,
         aiEscalations: 0,
         humanHandoffs: 0,
+        ...options.ai,
       },
     },
     tickets: {
@@ -360,4 +375,135 @@ export function resetAuthStores(): void {
   useWorkspaceStore.setState({ status: 'idle', items: [], activeWorkspaceId: null, error: null });
   clearAccessToken();
   window.localStorage.clear();
+}
+
+// ── Knowledge base documents (Prompt 24) ─────────────────────────────────────
+
+export const TEST_DOCUMENT_ID = '507f1f77bcf86cd799439061';
+export const TEST_SECOND_DOCUMENT_ID = '507f1f77bcf86cd799439062';
+export const TEST_ARTICLE_ID = '507f1f77bcf86cd799439071';
+export const TEST_CHUNK_ID = '507f1f77bcf86cd799439081';
+
+export function makeDocument(overrides: Partial<DocumentDto> = {}): DocumentDto {
+  return {
+    id: TEST_DOCUMENT_ID,
+    workspaceId: '507f1f77bcf86cd799439012',
+    articleId: null,
+    originalFilename: 'refund-policy.pdf',
+    mediaType: 'application/pdf',
+    sizeBytes: 2048,
+    checksumSha256: 'a'.repeat(64),
+    status: 'COMPLETED',
+    extractionStatus: 'COMPLETED',
+    extractionError: null,
+    uploadedById: '507f1f77bcf86cd799439031',
+    createdAt: '2026-09-02T09:00:00.000Z',
+    updatedAt: '2026-09-02T09:05:00.000Z',
+    extractedText: 'Annual plans can be refunded within 30 days of purchase.',
+    extractedTextTruncated: false,
+    ...overrides,
+  };
+}
+
+export function makeDocumentList(
+  items: readonly DocumentDto[] = [makeDocument()],
+  overrides: Partial<Omit<DocumentListPayload, 'items'>> = {},
+): DocumentListPayload {
+  const limit = overrides.limit ?? 20;
+  return {
+    items,
+    page: overrides.page ?? 1,
+    limit,
+    total: overrides.total ?? items.length,
+    hasMore: overrides.hasMore ?? false,
+  };
+}
+
+// ── AI / RAG (Prompt 24) ─────────────────────────────────────────────────────
+
+export function makeRagStatus(overrides: Partial<RagStatus> = {}): RagStatus {
+  return {
+    embeddingProvider: 'mock',
+    embeddingModel: 'mock-embed-3',
+    embeddingDimensions: 64,
+    vectorStore: 'inmemory',
+    chunkCounts: {
+      total: 12,
+      byEmbeddingStatus: { PENDING: 1, COMPLETED: 10, FAILED: 1 },
+      bySourceType: { KB_ARTICLE: 4, DOCUMENT: 8 },
+      eligible: 11,
+    },
+    sourcesIneligible: {
+      draftArticles: 2,
+      documentsPendingExtraction: 1,
+      documentsFailedExtraction: 1,
+    },
+    ...overrides,
+  };
+}
+
+export function makeRagChunk(overrides: Partial<RagChunkDto> = {}): RagChunkDto {
+  return {
+    id: TEST_CHUNK_ID,
+    sourceType: 'DOCUMENT',
+    sourceId: TEST_DOCUMENT_ID,
+    chunkIndex: 0,
+    textLength: 480,
+    textHash: 'b'.repeat(64),
+    sourceHash: 'c'.repeat(64),
+    embeddingStatus: 'COMPLETED',
+    embeddingModel: 'mock-embed-3',
+    embeddingDimensions: 64,
+    embeddingError: null,
+    sourceEligible: true,
+    createdAt: '2026-09-02T09:06:00.000Z',
+    updatedAt: '2026-09-02T09:06:00.000Z',
+    ...overrides,
+  };
+}
+
+export function makeRagChunkList(
+  items: readonly RagChunkDto[] = [makeRagChunk()],
+  overrides: Partial<Omit<RagChunkListPayload, 'items'>> = {},
+): RagChunkListPayload {
+  const limit = overrides.limit ?? 20;
+  return {
+    items,
+    page: overrides.page ?? 1,
+    limit,
+    total: overrides.total ?? items.length,
+    hasMore: overrides.hasMore ?? false,
+  };
+}
+
+export function makeAgentAnswer(overrides: Partial<AgentAnswered> = {}): AgentAnswer {
+  return {
+    status: 'ANSWERED',
+    answer: 'Annual plans can be refunded within 30 days of purchase.',
+    citations: [
+      {
+        sourceType: 'DOCUMENT',
+        sourceId: TEST_DOCUMENT_ID,
+        title: 'refund-policy.pdf',
+        chunkId: TEST_CHUNK_ID,
+      },
+    ],
+    topScore: 0.83,
+    passagesRetrieved: 3,
+    model: 'mock-chat',
+    tokenUsage: { inputTokens: 120, outputTokens: 40 },
+    ...overrides,
+  };
+}
+
+export function makeAgentAbstention(overrides: Partial<AgentAbstained> = {}): AgentAnswer {
+  return {
+    status: 'ABSTAINED',
+    abstentionReason: 'NO_KNOWLEDGE',
+    topScore: null,
+    passagesRetrieved: 0,
+    model: null,
+    tokenUsage: null,
+    ...overrides,
+  };
 }

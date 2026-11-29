@@ -45,13 +45,13 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   },
   {
     label: 'Knowledge',
-    items: [{ to: '/knowledge-base', label: 'Knowledge base', icon: BookOpen, enabled: false }],
+    items: [{ to: ROUTES.knowledgeBase, label: 'Knowledge base', icon: BookOpen, enabled: true }],
   },
   {
     label: 'Workspace',
     items: [
       { to: '/analytics', label: 'Analytics', icon: BarChart3, enabled: false },
-      { to: '/ai', label: 'AI assistant', icon: Sparkles, enabled: false },
+      { to: ROUTES.ai, label: 'AI assistant', icon: Sparkles, enabled: true },
       { to: '/settings', label: 'Settings', icon: Settings, enabled: false },
     ],
   },
