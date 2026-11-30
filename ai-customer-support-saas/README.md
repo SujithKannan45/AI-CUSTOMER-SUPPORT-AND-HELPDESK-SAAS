@@ -1,107 +1,110 @@
 # AI Customer Support & Helpdesk SaaS
 
-A multi-tenant, AI-powered customer support platform: businesses get workspaces
-with support agents, customers, tickets, real-time conversations, a knowledge
-base, and an AI agent that answers from their own documents — with human
-handoff when confidence is low.
+A multi-tenant, AI-powered customer support platform: workspaces with support
+agents, customers, tickets, real-time conversations, a knowledge base, and an AI
+agent that answers from the workspace's own documents — with human handoff when
+the evidence is insufficient.
 
-This repository currently contains **Phase 1 — the production architecture and
-repository foundation**: a secured, versioned REST API and a professional
-React application shell. Feature phases build on top of it (see
-[Future phases](#future-phases)).
+The implementation roadmap (25 stages: foundation → auth/tenancy → RBAC →
+customers → tickets → conversations → real-time → knowledge base → documents →
+RAG → agent → escalations → notifications/email → search → analytics → the
+frontend design system and screens) is complete. This README describes the final
+state; operations and deployment live in
+[`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript, Vite, React Router 7, Tailwind CSS 4, Framer Motion, Zustand, Vitest + Testing Library |
-| Backend | Node.js 22, Express 5, TypeScript (strict), Zod validation |
-| Database | MongoDB 7 via Mongoose 8 |
-| Real-time | Architecture prepared for Socket.IO (same-port HTTP server, typed events) |
-| AI | Provider-agnostic interfaces (`RagService`, `EmbeddingService`) — no SDK coupled |
-| Storage | `StorageService` contract — S3 adapter plugs in without touching feature code |
-| DevOps | Docker multi-stage builds, Docker Compose, nginx, pino structured logs (CloudWatch-ready) |
+| Frontend | React 19, TypeScript, Vite 7, React Router 7, Tailwind CSS 4, Framer Motion, Zustand, Vitest + Testing Library |
+| Backend | Node.js 22, Express 5, TypeScript (strict), Zod validation, pino logging |
+| Database | MongoDB 7 via Mongoose 8 (Atlas or self-hosted) |
+| Auth | JWT access tokens + rotating HttpOnly refresh-token cookies, verify/reset tokens |
+| Files | `StorageService` with local-disk (dev) and S3 (prod) drivers |
+| AI | Provider-agnostic chat/embedding interfaces (OpenAI-compatible adapters, deterministic mock for tests) |
+| Vector search | MongoDB Atlas Vector Search (`atlas`) or in-memory (tests/dev only) |
+| Real-time | Socket.IO on the same HTTP listener, workspace rooms |
+| DevOps | Docker multi-stage builds, Docker Compose for MongoDB, GitHub Actions CI, pino JSON logs |
+
+The frontend uses typed service modules plus custom hooks (with request
+sequence guards and `AbortController`) rather than React Query; this is the
+project's established convention.
+
+## Feature overview
+
+- **Authentication & tenancy** — register/login, email verification, password
+  reset, refresh-token rotation with reuse detection, workspace creation,
+  membership invitations, workspace switching.
+- **RBAC** — owner / admin / agent / viewer registry enforced by
+  `requirePermission` middleware, with an audited denial trail and a client
+  mirror used only to hide/disable UI.
+- **Support desk** — customers, tickets (numbering, priorities, assignment,
+  statuses, archive), conversations and public/internal messages, real-time
+  delivery, workspace search.
+- **Knowledge base** — categories, articles with revisions, publish/archive,
+  public read-only article surface, document upload with text extraction
+  (PDF/DOCX/TXT/Markdown/CSV/JSON).
+- **AI** — chunking and embeddings, retrieval over workspace knowledge, grounded
+  answers with citations, abstention on insufficient evidence, and escalation to
+  humans (manual + AI-triggered rules).
+- **Notifications & email** — in-app notification inbox and preferences, email
+  delivery rows with retries, dev `log` outbox and SMTP/SES adapters.
+- **Analytics** — workspace-scoped overview, ticket trends, resolution/first-reply
+  durations, AI outcomes and a bounded CSV export (owner/admin).
+- **Frontend** — dashboard, customers, tickets, real-time inbox, knowledge base
+  and AI management screens, light/dark themes, reduced-motion support,
+  route-level code splitting.
 
 ## Repository structure
 
 ```
 ai-customer-support-saas/
-├── client/                 # React SPA
-│   └── src/
-│       ├── app/            # Root, router, providers, auth guard, route paths
-│       ├── components/     # ui/ design system, common/, navigation/, feedback/
-│       ├── config/         # import.meta.env access (clientEnv)
-│       ├── features/       # auth, workspace, notifications, dashboard
-│       ├── hooks/          # Reusable React hooks (debounce, media, theme, toast)
-│       ├── layouts/        # App shell (sidebar, header, workspace switcher)
-│       ├── pages/          # Route-level pages
-│       ├── services/       # HTTP client, token store, typed API services
-│       ├── store/          # Zustand UI state (sidebar, theme preference)
-│       ├── styles/         # Tailwind v4 design tokens + themes
-│       ├── test/           # Vitest setup (jsdom, jest-dom, cleanup)
-│       ├── types/          # Shared API contracts
-│       └── utils/          # Pure helpers (cn, storage, theme)
-├── server/                 # REST API
-│   └── src/
-│       ├── config/         # Validated env config (Zod) — no process.env elsewhere
-│       ├── core/           # errors/ http/ lifecycle/ logger/ middlewares/ utils/
-│       ├── database/       # Mongo connection lifecycle
-│       ├── modules/        # Feature modules (health implemented; seams for ai/documents)
-│       ├── routes/         # Versioned API assembly point (/api/v1)
-│       ├── sockets/        # Prepared for Socket.IO (contracts documented)
-│       ├── jobs/           # Prepared for BullMQ background workers
-│       ├── app.ts          # Express app factory
-│       └── server.ts       # HTTP listener + graceful shutdown
-├── docker/                 # Dockerfiles + nginx
-├── docs/                   # architecture.md, data-model.md, frontend.md
-├── scripts/                # dev-db.ts (Docker-less Mongo) + verification drivers
-├── docker-compose.yml      # Local MongoDB (Redis commented for the jobs phase)
-└── package.json            # npm workspaces root
+├── client/                 # React SPA (features/, pages/, components/, services/)
+├── server/                 # Express API (modules/, core/, database/, routes/)
+│   └── src/jobs/           # Background-job plan (not implemented — see README there)
+├── docker/                 # server + client Dockerfiles, nginx config
+├── docs/                   # architecture, data model, frontend, production readiness
+├── scripts/                # dev database/seed, index provisioning, verification drivers
+├── .github/workflows/ci.yml
+└── docker-compose.yml      # local MongoDB (Redis only when a queue exists)
 ```
-
-### Deviations from the suggested structure (and why)
-
-- **`client/` + `server/`** instead of `frontend/`/`backend/`: shorter, and
-  conventional for MERN.
-- **`core/` inside `server/src`** holds cross-cutting infrastructure (logging,
-  errors, middleware), so feature modules never depend on each other — only on
-  `core` and their own files.
-- **Contracts-first seams**: `modules/ai/interfaces` and
-  `modules/documents/storage` exist now as TypeScript interfaces so the AI,
-  RAG, and S3 phases can be implemented behind stable ports (swap providers,
-  fake them in tests) without refactoring feature code.
-- **`docs/architecture.md`** captures system-design decisions (multi-tenancy
-  strategy, RBAC model, real-time topology) rather than leaving them tribal.
 
 ## Prerequisites
 
-- Node.js ≥ 22 (`.nvmrc` provided)
-- Docker (for local MongoDB) — or any MongoDB 7 instance
-- An AWS account only when the storage/deploy phases land
+- Node.js ≥ 22 (`.nvmrc`)
+- MongoDB 7 — Docker Compose, a local install, or the in-memory fallback
+- Docker only if you want container builds
 
 ## Getting started
 
 ```bash
-# 1. Install all workspaces
-npm install
+npm ci
 
-# 2. Environment
-cp .env.example server/.env        # API config
-cp .env.example client/.env        # optional — defaults work in dev
+# Environment (never commit real .env files)
+cp .env.example server/.env
+cp .env.example client/.env      # optional; defaults work in dev
 
-# 3. Database
-npm run db:up                      # starts MongoDB via Docker Compose
+# Database — either:
+npm run db:up                    # MongoDB 7 via Docker Compose
+# or, without Docker:
+npm run db:memory                # ephemeral MongoDB on 127.0.0.1:27777
 
-# 4. Run both apps (or `npm run dev:server` / `npm run dev:client`)
-npm run dev
+# Optional realistic dev data (localhost only; see safety note below)
+MONGODB_URI=mongodb://127.0.0.1:27777/ai_support_saas npm run seed:dev
+
+npm run dev                      # API :8000 + SPA :5173
 ```
 
-- Frontend: http://localhost:5173
-- API: http://localhost:8000/api/v1
-- Health checks:
-  - `GET /health` → liveness (`{ "status": "ok" }`)
-  - `GET /health/ready` → readiness (503 when the database is unreachable)
-  - The dashboard's status card exercises `/health/ready` end-to-end.
+Dev logins (throwaway password `dev-password-123`): `ada@acme.test` (owner),
+`grant@acme.test` (admin), `abe@acme.test` (agent) in *Acme Support*, and
+`nia@globex.test` (owner) in *Globex Helpdesk*.
+
+**Seed safety:** `npm run seed:dev` refuses to run unless the target host is
+localhost **and** `NODE_ENV` is not `production`. Every account it writes uses a
+publicly known password. It is never a production or staging tool.
+
+Health endpoints: `GET /health` (liveness) and `GET /health/ready` (readiness,
+503 when the database cannot be reached; performs an active ping).
 
 ## Scripts
 
@@ -109,38 +112,61 @@ npm run dev
 | --- | --- |
 | `npm run dev` | API + SPA concurrently |
 | `npm run dev:server` / `npm run dev:client` | One app each |
-| `npm run build` | Compile server (`tsc`) and bundle client (Vite) |
-| `npm run typecheck` | Strict TS across both workspaces |
-| `npm run lint` | ESLint (typed rules, zero warnings allowed) |
-| `npm test` | Frontend unit/component tests (Vitest + Testing Library) |
+| `npm run build` | Server `tsc` + client Vite production build |
+| `npm run typecheck` / `npm run lint` | Strict TS and ESLint (zero warnings) across both workspaces |
+| `npm test` | Frontend unit/component tests (Vitest) |
 | `npm run verify` | typecheck + lint + build |
-| `npm run db:up` / `npm run db:down` | Start/stop local MongoDB |
-| `npm run db:memory` | Fallback in-memory Mongo when Docker is unavailable |
+| `npm run db:up` / `npm run db:down` / `npm run db:memory` | Local MongoDB options |
+| `npm run db:indexes` | Idempotent index provisioning (required in production, where `autoIndex` is off) |
+| `npm run verify:health` | Liveness/readiness/error-contract checks against the real app |
+| `npm run verify:<module>` | Integration driver per module (auth, rbac, customers, tickets, conversations, kb, files, rag, agent, escalations, notifications, search, analytics, seed, models, workspaces) |
+| `npm run verify:seed` | Runs the seed against an isolated in-memory database |
 
-## Security posture (foundation)
+Each `verify:*` driver boots the real Express app against an ephemeral
+MongoDB (`mongodb-memory-server`), exercises real HTTP, and exits non-zero on
+failure. No production database or external credential is used.
 
-- Secrets only via environment variables, validated at boot (fail-fast).
-- Helmet security headers; CSP enabled in production.
-- Strict CORS allow-list (no wildcard with credentials).
-- Global + sensitive-route rate limiting (draft-8 headers).
-- Centralized error pipeline: unknown errors become opaque 500s; validation
-  errors return field-level details.
-- Request correlation ids on every log line and error response.
-- Non-root container user, read-only-friendly runtime.
-- Authentication, RBAC, and tenant-isolation middleware have designated
-  insertion points in `app.ts` (see `docs/architecture.md`).
+## Frontend routes
 
-## Future phases
+`/login`, `/reset-password`, `/workspaces/select`, `/dashboard`, `/customers`,
+`/customers/:id`, `/tickets`, `/tickets/:id`, `/inbox`, `/knowledge-base`, `/ai`.
 
-1. **Auth & tenancy** — users, workspaces, JWT access/refresh rotation, RBAC,
-   tenant-scoped repositories.
-2. **Core support desk** — customers, tickets, conversations, notifications.
-3. **Real-time** — Socket.IO on the existing HTTP server; typed event
-   contracts; workspace rooms.
-4. **Knowledge base & documents** — S3 storage adapter, upload pipeline,
-   background ingestion workers (BullMQ + Redis).
-5. **AI & RAG** — embedding + RAG service implementations behind the existing
-   interfaces; confidence-based human handoff.
-6. **Analytics & audit** — usage dashboards, immutable audit log.
-7. **Production** — ECS/Fargate or EC2 via Terraform, CI/CD, CloudWatch
-   dashboards and alarms.
+Settings, a standalone analytics page, an escalations page and a customer portal
+are **not** implemented; those capabilities exist as authenticated API surfaces.
+
+## Security posture
+
+- Secrets only via environment variables, validated at boot with production
+  fail-fast guards (JWT secrets, real email provider, S3 config, no mock
+  embeddings/in-memory vector search, no localhost CORS or http `CLIENT_URL`).
+- Helmet security headers (CSP in production), strict CORS allow-list, global and
+  per-route rate limiting, 1 MB JSON body limit.
+- Centralized error pipeline: opaque 500s in production, field-level 422 details,
+  request ids on every response and log line; logs redact auth headers, cookies,
+  passwords, tokens and secrets.
+- Workspace isolation enforced server-side on every query; foreign resources are
+  concealed with 404 rather than 403 where membership is absent.
+- Uploads validated by size, extension, MIME and content; downloads only through
+  authenticated workspace-scoped routes.
+
+## Known limitations
+
+- Object storage (S3), SMTP/SES email and OpenAI/Atlas Vector Search are
+  implemented but **not verified with real credentials** in this repository.
+  The AI playground reports `RAG_VECTOR_SEARCH_NOT_CONFIGURED` without a vector
+  store.
+- No Redis/BullMQ queue or worker: document processing is in-process, email
+  retries require an externally scheduled `sweepEmailDeliveries()`.
+- No customer-facing portal/authentication (the agent API is staff-only).
+- Docker images have not been built in this environment (Docker unavailable).
+- Multi-collection operations are not transactional (standalone MongoDB
+  development topology).
+
+## Documentation
+
+- [`docs/architecture.md`](docs/architecture.md) — system design, tenancy, RBAC, AI/RAG.
+- [`docs/data-model.md`](docs/data-model.md) — collections, fields and indexes.
+- [`docs/frontend.md`](docs/frontend.md) — design system, routing, motion, screens.
+- [`docs/production-readiness.md`](docs/production-readiness.md) — environment
+  variables, database/index operations, storage/email/AI configuration, AWS
+  architecture, monitoring, backups and the readiness checklist.

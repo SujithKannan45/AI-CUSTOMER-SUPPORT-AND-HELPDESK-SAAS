@@ -299,6 +299,47 @@ if (
   );
 }
 
+/** True when an origin points at the local machine (dev-only). */
+function isLocalOrigin(origin: string): boolean {
+  if (origin === '*') return true;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.localhost')
+    );
+  } catch {
+    // Unparseable origins are configuration errors, never silently allowed.
+    return true;
+  }
+}
+
+if (isProduction) {
+  // A production API that only allow-lists localhost silently rejects the real
+  // SPA origin: every browser request fails CORS with no server-side error.
+  // Fail at boot with the exact fix instead.
+  if (env.CORS_ALLOWED_ORIGINS.length === 0) {
+    productionFailures.push('CORS_ALLOWED_ORIGINS must list at least one production SPA origin.');
+  } else {
+    const devOrigins = env.CORS_ALLOWED_ORIGINS.filter((origin) => isLocalOrigin(origin));
+    if (devOrigins.length > 0) {
+      productionFailures.push(
+        `CORS_ALLOWED_ORIGINS contains development/wildcard origins (${devOrigins.join(', ')}): list the exact https origins that serve the SPA.`,
+      );
+    }
+  }
+
+  // Refresh-token cookies are sent cross-site in the standard ALB + SPA
+  // topology and are only marked Secure over HTTPS; a plain-http CLIENT_URL is
+  // either a development leftover or an email-link security problem.
+  if (!env.CLIENT_URL.startsWith('https://')) {
+    productionFailures.push('CLIENT_URL must be an https:// URL in production.');
+  }
+}
+
 if (productionFailures.length > 0) {
   // The structured logger cannot be used here: it depends on this config.
   // eslint-disable-next-line no-console

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Typecheck, lint, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies (lockfile-exact)
+        run: npm ci
+
+      - name: TypeScript (server + client)
+        run: npm run typecheck
+
+      - name: ESLint (zero warnings)
+        run: npm run lint
+
+      - name: Frontend unit and component tests
+        run: npm run test --workspace client
+
+      - name: Production builds (server tsc + client Vite)
+        run: npm run build
+
+  backend-verification:
+    name: Backend integration drivers (in-memory MongoDB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_ENV: development
+      LOG_LEVEL: error
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies (lockfile-exact)
+        run: npm ci
+
+      # Each driver boots the real Express app against its own ephemeral
+      # MongoDB (mongodb-memory-server) and exits non-zero on failure.
+      # No production database, credentials, provider key or external service
+      # is used; AI/email are explicitly unconfigured ("none"/"log").
+      - name: Health, readiness and error-contract verification
+        run: npm run verify:health
+
+      - name: RBAC and tenant-isolation verification
+        run: npm run verify:rbac
+
+      - name: Analytics correctness and tenant-isolation verification
+        run: npm run verify:analytics

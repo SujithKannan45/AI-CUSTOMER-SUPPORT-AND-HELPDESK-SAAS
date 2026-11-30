@@ -101,8 +101,22 @@ export function mongoHost(uri: string): string {
   }
 }
 
-/** Throws unless the URI targets the local machine. */
-export function assertLocalSeedTarget(uri: string): void {
+/**
+ * Throws unless the seed can only possibly touch a throwaway local database.
+ *
+ * Two independent gates: the runtime must not claim to be production (a
+ * production container pointed at a local sidecar database must still refuse
+ * to write publicly known credentials into it), and the URI host must be the
+ * local machine. URI credentials, query options and SRV forms cannot widen
+ * either check because only the parsed hostname is consulted.
+ */
+export function assertLocalSeedTarget(
+  uri: string,
+  nodeEnv: string | undefined = process.env['NODE_ENV'],
+): void {
+  if (nodeEnv === 'production') {
+    throw new Error('Refusing to seed: NODE_ENV=production. The dev seed is local-development only.');
+  }
   const host = mongoHost(uri);
   if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
     throw new Error(`Refusing to seed: MONGODB_URI host "${host}" is not localhost.`);

@@ -25,6 +25,7 @@
     "db:up": "docker compose -f docker-compose.yml up -d mongo",
     "db:down": "docker compose -f docker-compose.yml down",
     "db:memory": "tsx scripts/dev-db.ts",
+    "db:indexes": "tsx scripts/ensure-indexes.ts",
     "verify:models": "tsx scripts/verify-models.ts",
     "verify:workspaces": "tsx scripts/verify-workspaces.ts",
     "verify:auth": "tsx scripts/verify-auth.ts",
@@ -41,7 +42,8 @@
     "verify:search": "tsx scripts/verify-search.ts",
     "verify:analytics": "tsx scripts/verify-analytics.ts",
     "seed:dev": "tsx scripts/seed-dev-data.ts",
-    "verify:seed": "tsx scripts/verify-seed.ts"
+    "verify:seed": "tsx scripts/verify-seed.ts",
+    "verify:health": "tsx scripts/verify-health.ts"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

@@ -48,3 +48,36 @@ export async function disconnectDatabase(): Promise<void> {
 export function isDatabaseConnected(): boolean {
   return mongoose.connection.readyState === mongoose.ConnectionStates.connected;
 }
+
+/**
+ * Actively probes the database for readiness checks.
+ *
+ * `readyState` is a driver-maintained flag that stays `connected` until the
+ * driver notices a dead socket, so a load balancer that trusted it could keep
+ * routing traffic to an instance that can no longer read or write. A bounded
+ * `ping` answers the real question ("can this process reach the database?").
+ *
+ * Never throws: a probe failure is a readiness signal, not a request error.
+ */
+export async function pingDatabase(timeoutMs = 750): Promise<boolean> {
+  if (!isDatabaseConnected()) return false;
+  const db = mongoose.connection.db;
+  if (db === undefined) return false;
+
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      db.admin().ping(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Database ping timed out')), timeoutMs);
+        timer.unref();
+      }),
+    ]);
+    return true;
+  } catch (error) {
+    logger.warn({ err: error }, 'Database readiness ping failed');
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
