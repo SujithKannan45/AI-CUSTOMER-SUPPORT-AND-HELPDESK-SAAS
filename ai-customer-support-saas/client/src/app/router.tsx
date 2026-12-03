@@ -1,9 +1,11 @@
 import { Suspense, lazy, type JSX } from 'react';
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { Navigate, createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { AppLayout } from '@/layouts/app-layout';
 import { LoadingState } from '@/components/feedback/states';
 import { RequireAuth } from '@/app/guards/require-auth';
+import { RequireCustomerAuth } from '@/app/guards/require-customer-auth';
 import { RequireWorkspace } from '@/app/guards/require-workspace';
+import { CustomerPortalLayout } from '@/layouts/customer-portal-layout';
 import { ROUTES } from '@/app/routes/route-paths';
 import { LoginPage } from '@/pages/login.page';
 import { ResetPasswordPage } from '@/pages/reset-password.page';
@@ -37,6 +39,30 @@ const AiPage = lazy(() =>
 );
 
 /**
+ * Customer portal pages (Prompt 26) — a separate, slug-addressed experience in
+ * its own lazy chunks so nothing customer-facing (including the framer-motion
+ * thread) reaches the workspace entry bundle.
+ */
+const CustomerLoginPage = lazy(() =>
+  import('@/pages/customer/customer-login.page').then((module) => ({ default: module.CustomerLoginPage })),
+);
+const CustomerRegisterPage = lazy(() =>
+  import('@/pages/customer/customer-register.page').then((module) => ({ default: module.CustomerRegisterPage })),
+);
+const CustomerDashboardPage = lazy(() =>
+  import('@/pages/customer/customer-dashboard.page').then((module) => ({ default: module.CustomerDashboardPage })),
+);
+const CustomerTicketsPage = lazy(() =>
+  import('@/pages/customer/customer-tickets.page').then((module) => ({ default: module.CustomerTicketsPage })),
+);
+const CustomerTicketDetailPage = lazy(() =>
+  import('@/pages/customer/customer-ticket-detail.page').then((module) => ({ default: module.CustomerTicketDetailPage })),
+);
+const CustomerProfilePage = lazy(() =>
+  import('@/pages/customer/customer-profile.page').then((module) => ({ default: module.CustomerProfilePage })),
+);
+
+/**
  * Route map.
  *
  * - Public: `/login` and `/reset-password` (the emailed token destination).
@@ -57,6 +83,29 @@ const AiPage = lazy(() =>
 const router = createBrowserRouter([
   { path: ROUTES.login, element: <LoginPage /> },
   { path: ROUTES.resetPassword, element: <ResetPasswordPage /> },
+  /*
+   * Customer portal (Prompt 26): publicly reachable auth screens and a
+   * customer-guarded subtree. These paths never render workspace navigation,
+   * and `RequireAuth` never guards them — the two sessions are independent.
+   */
+  { path: ROUTES.customerLogin, element: <CustomerLoginPage /> },
+  { path: ROUTES.customerRegister, element: <CustomerRegisterPage /> },
+  {
+    path: '/customer/:workspaceSlug',
+    element: (
+      <RequireCustomerAuth>
+        <CustomerPortalLayout />
+      </RequireCustomerAuth>
+    ),
+    children: [
+      { index: true, element: <Navigate to="dashboard" replace /> },
+      { path: 'dashboard', element: <CustomerDashboardPage /> },
+      { path: 'tickets', element: <CustomerTicketsPage /> },
+      { path: 'tickets/:ticketId', element: <CustomerTicketDetailPage /> },
+      { path: 'profile', element: <CustomerProfilePage /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
   {
     path: ROUTES.workspacesSelect,
     element: (

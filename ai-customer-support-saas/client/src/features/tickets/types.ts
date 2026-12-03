@@ -45,6 +45,8 @@ export interface TicketDto {
   /** Assigned member (user id) or null when in the triage queue. */
   readonly agentId: string | null;
   readonly createdById: string;
+  /** CUSTOMER for portal-opened tickets; absent on older cached payloads. */
+  readonly createdByType?: 'USER' | 'CUSTOMER';
   readonly tags: readonly string[];
   readonly category: string | null;
   readonly resolutionNote: string | null;

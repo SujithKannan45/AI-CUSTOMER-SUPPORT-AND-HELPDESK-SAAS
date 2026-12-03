@@ -1,6 +1,6 @@
 import type { Types } from 'mongoose';
 
-import type { TicketDocument, TicketPriority, TicketStatus } from './ticket.types.js';
+import type { TicketCreatorType, TicketDocument, TicketPriority, TicketStatus } from './ticket.types.js';
 import type { ArchiveState, TicketSortField } from './ticket.validation.js';
 
 /**
@@ -23,6 +23,8 @@ export interface TicketDto {
   /** Assigned agent (user hex id) or null when in the triage queue. */
   readonly agentId: string | null;
   readonly createdById: string;
+  /** `USER` = staff member, `CUSTOMER` = customer-portal identity. */
+  readonly createdByType: TicketCreatorType;
   readonly tags: readonly string[];
   readonly category: string | null;
   readonly resolutionNote: string | null;
@@ -66,6 +68,7 @@ export function toTicketDto(doc: TicketDocument): TicketDto {
     priority: doc.priority,
     agentId: doc.agentId === null ? null : doc.agentId.toHexString(),
     createdById: doc.createdById.toHexString(),
+    createdByType: doc.createdByType,
     tags: [...doc.tags],
     category: doc.category?.length ? doc.category : null,
     resolutionNote: doc.resolutionNote?.length ? doc.resolutionNote : null,

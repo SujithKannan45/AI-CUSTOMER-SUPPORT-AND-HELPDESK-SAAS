@@ -5,10 +5,11 @@ agents, customers, tickets, real-time conversations, a knowledge base, and an AI
 agent that answers from the workspace's own documents — with human handoff when
 the evidence is insufficient.
 
-The implementation roadmap (25 stages: foundation → auth/tenancy → RBAC →
+The implementation roadmap (26 stages: foundation → auth/tenancy → RBAC →
 customers → tickets → conversations → real-time → knowledge base → documents →
 RAG → agent → escalations → notifications/email → search → analytics → the
-frontend design system and screens) is complete. This README describes the final
+frontend design system and screens → the customer portal and customer
+authentication) is complete. This README describes the final
 state; operations and deployment live in
 [`docs/production-readiness.md`](docs/production-readiness.md).
 
@@ -157,7 +158,9 @@ are **not** implemented; those capabilities exist as authenticated API surfaces.
   store.
 - No Redis/BullMQ queue or worker: document processing is in-process, email
   retries require an externally scheduled `sweepEmailDeliveries()`.
-- No customer-facing portal/authentication (the agent API is staff-only).
+- Customer email verification and password reset are not implemented: no email
+  delivery has been verified against a real provider, so the portal documents the
+  limitation instead of pretending an email was sent.
 - Docker images have not been built in this environment (Docker unavailable).
 - Multi-collection operations are not transactional (standalone MongoDB
   development topology).
@@ -167,6 +170,8 @@ are **not** implemented; those capabilities exist as authenticated API surfaces.
 - [`docs/architecture.md`](docs/architecture.md) — system design, tenancy, RBAC, AI/RAG.
 - [`docs/data-model.md`](docs/data-model.md) — collections, fields and indexes.
 - [`docs/frontend.md`](docs/frontend.md) — design system, routing, motion, screens.
+- [`docs/customer-portal.md`](docs/customer-portal.md) — customer identity, portal
+  API, tokens/cookies, authorization boundaries and limitations.
 - [`docs/production-readiness.md`](docs/production-readiness.md) — environment
   variables, database/index operations, storage/email/AI configuration, AWS
   architecture, monitoring, backups and the readiness checklist.

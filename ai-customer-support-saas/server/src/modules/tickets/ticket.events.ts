@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { logger } from '../../core/logger/logger.js';
 
-import type { TicketPriority, TicketStatus } from './ticket.types.js';
+import type { TicketCreatorType, TicketPriority, TicketStatus } from './ticket.types.js';
 
 /**
  * Ticket event seam (Prompt 16) — the typed publication boundary the
@@ -37,6 +37,12 @@ interface TicketEventBase {
   readonly assigneeId: string | null;
   /** Ticket creator — included so audience resolution needs no extra read. */
   readonly createdById: string;
+  /**
+   * Whether `createdById` references a staff User or a portal Customer. Only a
+   * USER is a notification recipient; a customer id must never be turned into
+   * a notification record (see notification.mapping.ts).
+   */
+  readonly createdByType: TicketCreatorType;
   /** Stable per-event key (see module docs). */
   readonly eventKey: string;
 }

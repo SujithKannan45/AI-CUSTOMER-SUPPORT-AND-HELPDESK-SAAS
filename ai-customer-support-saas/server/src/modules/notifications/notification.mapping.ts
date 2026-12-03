@@ -165,7 +165,10 @@ export async function mapTicketEvent(event: TicketEvent): Promise<MappedNotifica
       };
     }
     case 'ticket.status_changed': {
-      const recipients = audience([event.assigneeId, event.createdById], event.actorId);
+      const recipients = audience(
+        [event.assigneeId, event.createdByType === 'USER' ? event.createdById : null],
+        event.actorId,
+      );
       if (recipients.length === 0) return null;
       return {
         type: 'ticket.status_changed',
@@ -177,7 +180,10 @@ export async function mapTicketEvent(event: TicketEvent): Promise<MappedNotifica
       };
     }
     case 'ticket.priority_changed': {
-      const recipients = audience([event.assigneeId, event.createdById], event.actorId);
+      const recipients = audience(
+        [event.assigneeId, event.createdByType === 'USER' ? event.createdById : null],
+        event.actorId,
+      );
       if (recipients.length === 0) return null;
       return {
         type: 'ticket.priority_changed',
@@ -206,7 +212,10 @@ export function mapConversationEvent(event: ConversationMessageCreatedEvent): Ma
 
   const ticketLabel = event.ticketNumber.length > 0 ? event.ticketNumber : 'ticket';
   const recipients = audience(
-    [event.ticketAssigneeId, event.ticketCreatedById],
+    [
+      event.ticketAssigneeId,
+      event.ticketCreatedByType === 'USER' ? event.ticketCreatedById : null,
+    ],
     event.senderId,
   );
   if (recipients.length === 0) return null;

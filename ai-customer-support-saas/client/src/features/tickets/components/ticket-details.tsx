@@ -89,9 +89,15 @@ export function TicketDetails({ ticket }: TicketDetailsProps): JSX.Element {
               </span>
             </Field>
             <Field label="Opened by">
-              <span className="font-mono text-xs" title={ticket.createdById}>
-                Agent #{ticket.createdById.slice(-6)}
-              </span>
+              {ticket.createdByType === 'CUSTOMER' ? (
+                <span className="text-xs" title={ticket.createdById}>
+                  Customer (self-service portal)
+                </span>
+              ) : (
+                <span className="font-mono text-xs" title={ticket.createdById}>
+                  Agent #{ticket.createdById.slice(-6)}
+                </span>
+              )}
             </Field>
             <Field label="Ticket ID">
               <span className="font-mono text-xs">{ticket.id}</span>

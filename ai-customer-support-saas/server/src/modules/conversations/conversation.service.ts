@@ -365,6 +365,7 @@ export async function createMessageFlow(
     ticketSubject: ticket.subject,
     ticketAssigneeId: ticket.agentId?.toHexString() ?? null,
     ticketCreatedById: ticket.createdById.toHexString(),
+    ticketCreatedByType: ticket.createdByType,
     senderId: context.actorId,
     senderType: 'AGENT',
     visibility: message.visibility,

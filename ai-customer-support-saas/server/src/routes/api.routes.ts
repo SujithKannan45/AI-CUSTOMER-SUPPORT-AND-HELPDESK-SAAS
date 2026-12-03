@@ -8,6 +8,7 @@ import {
   conversationRouter,
   ticketConversationRouter,
 } from '../modules/conversations/conversation.routes.js';
+import { customerPortalRouter } from '../modules/customer-portal/customer-portal.routes.js';
 import { customerRouter } from '../modules/customers/customer.routes.js';
 import { documentRouter } from '../modules/documents/document.routes.js';
 import { escalationRouter } from '../modules/escalations/escalation.routes.js';
@@ -85,6 +86,13 @@ apiRouter.use('/workspaces/:workspaceId/search', searchRouter);
 // the existing permission gate — no new permission is introduced.
 apiRouter.use('/workspaces/:workspaceId/analytics', analyticsRouter);
 apiRouter.use('/public/knowledge-base', publicKnowledgeBaseRouter);
+// Customer Portal (Prompt 26) — a SEPARATE identity system and surface.
+// Tenant selection is the public workspace slug (`/:workspaceSlug`), customer
+// access tokens use their own key/audience/type and `requireAuth` never accepts
+// them (nor the portal middleware a workspace token). Customer-scoped
+// ticket/message routes only ever expose the authenticated customer's own
+// live tickets and PUBLIC messages; internal notes are excluded in the query.
+apiRouter.use('/customer-portal', customerPortalRouter);
 // Customer routes nest under the workspace tenant context:
 // `/api/v1/workspaces/:workspaceId/customers` carries the parent's
 // `:workspaceId` param (mergeParams) so every customer request is scoped by

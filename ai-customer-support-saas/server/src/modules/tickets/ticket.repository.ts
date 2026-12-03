@@ -7,7 +7,7 @@ import { assertTenantScope, tenantFilter } from '../../database/tenant.js';
 import { isDuplicateTicketNumberError, nextTicketNumber } from './ticket-counter.model.js';
 import type { TicketListSpec } from './ticket.dto.js';
 import { WITH_ARCHIVE, TICKET_NUMBER_ALLOCATION_RETRIES , TicketModel } from './ticket.model.js';
-import type { TicketDocument, TicketStatus, TicketPriority } from './ticket.types.js';
+import type { TicketDocument, TicketStatus, TicketPriority, TicketCreatorType } from './ticket.types.js';
 
 /**
  * Persistence layer — the ONLY module that touches the `tickets` collection,
@@ -36,6 +36,8 @@ export interface TicketCreateRecord {
   readonly priority?: TicketPriority;
   readonly agentId?: Types.ObjectId | null;
   readonly createdById: Types.ObjectId;
+  /** Defaults to USER at the schema level; portal flows pass CUSTOMER. */
+  readonly createdByType?: TicketCreatorType;
   readonly tags?: string[];
   readonly category?: string;
   readonly dueAt?: Date;
@@ -65,6 +67,7 @@ export async function createTicketRecord(
         ...(record.priority !== undefined ? { priority: record.priority } : {}),
         ...(record.agentId !== undefined ? { agentId: record.agentId } : {}),
         createdById: record.createdById,
+        ...(record.createdByType !== undefined ? { createdByType: record.createdByType } : {}),
         ...(record.tags !== undefined ? { tags: record.tags } : {}),
         ...(record.category !== undefined ? { category: record.category } : {}),
         ...(record.dueAt !== undefined ? { dueAt: record.dueAt } : {}),
@@ -181,6 +184,41 @@ export async function listTickets(spec: TicketListSpec): Promise<TicketListResul
   ]);
 
   return { items, total, hasMore: spec.page * spec.limit < total };
+}
+
+/**
+ * Per-status counts for ONE customer's live tickets (customer-portal
+ * dashboard). An aggregation bypasses the model's live-only pre-hook, so the
+ * archive filter is written explicitly; the tenant scope is still built by
+ * `tenantFilter()` and asserted.
+ */
+export async function countTicketsByStatusForCustomer(
+  workspaceId: Types.ObjectId,
+  customerId: Types.ObjectId,
+): Promise<Record<TicketStatus, number>> {
+  const filter: Record<string, unknown> = {
+    ...tenantFilter(workspaceId),
+    customerId,
+    deletedAt: null,
+  };
+  assertTenantScope(filter, 'countTicketsByStatusForCustomer');
+
+  const rows = await TicketModel.aggregate<{ _id: TicketStatus; count: number }>([
+    { $match: filter },
+    { $group: { _id: '$status', count: { $sum: 1 } } },
+  ]);
+
+  const counts: Record<TicketStatus, number> = {
+    OPEN: 0,
+    IN_PROGRESS: 0,
+    WAITING_FOR_CUSTOMER: 0,
+    RESOLVED: 0,
+    CLOSED: 0,
+  };
+  for (const row of rows) {
+    counts[row._id] = row.count;
+  }
+  return counts;
 }
 
 /** Scoped read used by callers that need the CURRENT live ticket. */

@@ -84,6 +84,24 @@ const customerSchema = new Schema<CustomerDocument, CustomerTypeModel, CustomerI
       default: 'active',
       required: true,
     },
+    /**
+     * Customer-portal credential. `select: false` keeps the hash out of every
+     * ordinary read (listings, ticket joins, admin views); only the customer
+     * auth service opts in explicitly with `.select('+passwordHash')`.
+     */
+    passwordHash: {
+      type: String,
+      select: false,
+    },
+    /** See customer.types.ts: no verification flow exists yet — reported as false. */
+    emailVerified: {
+      type: Boolean,
+      default: false,
+      required: true,
+    },
+    lastLoginAt: {
+      type: Date,
+    },
     tags: {
       type: [String],
       default: [],

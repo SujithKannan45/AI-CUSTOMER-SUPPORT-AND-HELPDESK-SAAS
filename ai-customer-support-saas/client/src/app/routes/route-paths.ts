@@ -19,6 +19,17 @@ export const ROUTES = {
   inbox: '/inbox',
   knowledgeBase: '/knowledge-base',
   ai: '/ai',
+
+  /**
+   * Customer portal (a separate, slug-addressed experience). Pattern strings;
+   * build real links with the `customer*Path()` helpers below.
+   */
+  customerLogin: '/customer/:workspaceSlug/login',
+  customerRegister: '/customer/:workspaceSlug/register',
+  customerDashboard: '/customer/:workspaceSlug/dashboard',
+  customerTickets: '/customer/:workspaceSlug/tickets',
+  customerTicketDetail: '/customer/:workspaceSlug/tickets/:ticketId',
+  customerProfile: '/customer/:workspaceSlug/profile',
 } as const;
 
 export type AppRoute = (typeof ROUTES)[keyof typeof ROUTES];
@@ -31,4 +42,34 @@ export function customerPath(customerId: string): string {
 /** Link to one ticket. */
 export function ticketPath(ticketId: string): string {
   return `${ROUTES.tickets}/${encodeURIComponent(ticketId)}`;
+}
+
+// ── Customer portal links (slug + ids are always encoded) ────────────────────
+
+function portalBase(workspaceSlug: string): string {
+  return `/customer/${encodeURIComponent(workspaceSlug)}`;
+}
+
+export function customerLoginPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/login`;
+}
+
+export function customerRegisterPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/register`;
+}
+
+export function customerDashboardPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/dashboard`;
+}
+
+export function customerTicketsPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/tickets`;
+}
+
+export function customerTicketPath(workspaceSlug: string, ticketId: string): string {
+  return `${customerTicketsPath(workspaceSlug)}/${encodeURIComponent(ticketId)}`;
+}
+
+export function customerProfilePath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/profile`;
 }

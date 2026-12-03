@@ -28,6 +28,7 @@ management in `server/src/database/database.ts`.
 | `email_deliveries` | `modules/notifications`                       | Yes           | No (`status` lifecycle) | Durable email ledger (Prompt 16); unique `{ workspaceId, eventKey, recipientId }` = one email per event per recipient; stores content-safe title/body, NEVER rendered HTML |
 | `refresh_tokens`   | `modules/auth`                                | No (per user) | Revocation  | One row per active session; SHA-256 **hash only**, rotation chain via `familyId` |
 | `auth_tokens`      | `modules/auth`                                | No (per email) | Consumed/expiry | One-time verify-email / password-reset tokens, hashed at rest |
+| `customer_sessions` | `modules/customer-portal`                    | No (per customer) | Revocation  | Customer-portal refresh sessions (Prompt 26); SHA-256 **hash only**, `familyId` rotation chain, `revokedAt`/`revokedReason`; separate from `refresh_tokens` so the two identities never share a store |
 
 ## Authentication collections (added in the auth phase)
 
@@ -134,6 +135,11 @@ User ──< WorkspaceMember >── Workspace (tenant boundary)
   pre-validate/pre-update hook pair derives `priorityRank` from `priority`
   on every write path (create AND scoped `findOneAndUpdate` updates). No
   route accepts `priorityRank` — but helpers keep the value glued.
+- **`createdByType`** (`USER` | `CUSTOMER`, default `USER`) records whether a
+  ticket was opened by staff or by the customer through the portal (Prompt 26).
+  `createdById` therefore intentionally has **no `ref`** — it is a user id for
+  staff tickets and a customer id for portal tickets. The portal sets
+  `createdByType: 'CUSTOMER'`; every existing document reads as `USER`.
 - **No transactions**: Mongo transactions are unavailable in the current
   test/dev topology (standalone mongod), so the design never relies on them.
   Ticket writes are single-document atomic; audit appends follow the
@@ -199,6 +205,10 @@ All tenant-owned indexes lead with `workspaceId` (shared-pool tenancy).
 | refresh_tokens     | `{ familyId: 1 }`                                  | Rotation chains + family-wide revocation (reuse = theft) |
 | refresh_tokens     | `{ userId: 1, expiresAt: -1 }`                     | Active-session lists, logout-all, TTL-friendly shape |
 | auth_tokens        | `{ email: 1, purpose: 1 }` unique                  | One live token per (email, purpose); re-issue replaces the old one |
+| customer_sessions  | `{ tokenHash: 1 }` unique (field `select: false`)  | Customer refresh-endpoint lookup by hash — raw tokens are never stored |
+| customer_sessions  | `{ familyId: 1 }`                                  | Customer rotation chains + family-wide revocation on reuse |
+| customer_sessions  | `{ customerId: 1, expiresAt: -1 }`                 | Per-customer active sessions; TTL cleanup shape |
+| customer_sessions  | `{ workspaceId: 1, customerId: 1 }`                | Tenant-scoped session revocation (blocked customer, workspace suspension) |
 
 Deliberately **not** added: a text index on customer name/email (future
 Atlas Search), an index on `workspaces.ownerId` (membership is the access

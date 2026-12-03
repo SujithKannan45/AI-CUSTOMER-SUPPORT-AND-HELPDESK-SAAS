@@ -1293,3 +1293,78 @@ actual Prompt 18 endpoints and real ticket records.
   unit tests and a production build.
 - `workspace.settings.timezone` is a free-form server string, so the UI shows
   it as-is instead of formatting dates per workspace timezone.
+
+## 20. Customer portal (Prompt 26)
+
+A second, independent experience for the people who receive support. It shares the
+component library and tokens but **not** the session, the HTTP client, the guard or
+the layout.
+
+### Routes (`app/router.tsx`, all lazy)
+
+| Path | Guard | Screen |
+| --- | --- | --- |
+| `/customer/:workspaceSlug/login` | none | `CustomerLoginPage` |
+| `/customer/:workspaceSlug/register` | none | `CustomerRegisterPage` |
+| `/customer/:workspaceSlug` | `RequireCustomerAuth` → dashboard | redirect |
+| `/customer/:workspaceSlug/dashboard` | `RequireCustomerAuth` | `CustomerDashboardPage` |
+| `/customer/:workspaceSlug/tickets` | `RequireCustomerAuth` | `CustomerTicketsPage` |
+| `/customer/:workspaceSlug/tickets/:ticketId` | `RequireCustomerAuth` | `CustomerTicketDetailPage` |
+| `/customer/:workspaceSlug/profile` | `RequireCustomerAuth` | `CustomerProfilePage` |
+
+`RequireAuth` never wraps these paths, and `RequireCustomerAuth` never wraps a
+workspace path. Each guard resolves its own session (staff `authService.getCurrentUser`,
+customer `customerAuthService.me`) against its own token store.
+
+### Session and transport
+
+- `services/customer-http-client.service.ts` — customer-only transport: in-memory
+  access token, `credentials: 'include'` for the `customer_refresh_token` cookie,
+  single-flight refresh at `…/auth/refresh`, **one** retry after a `401`, then
+  session end + listener notification. It never calls `/api/v1/auth/refresh`.
+- `features/customer-portal/customer-session.store.ts` — zustand store with
+  `bootstrap(slug)` (cookie → access token → `/me`), `startSession`, `updateProfile`,
+  `signOut`, `reset`. `status` distinguishes `loading` / `anonymous` / `error` so the
+  guard can show a spinner or a retryable failure instead of a false logout.
+- `usePortalInfo(slug)` resolves the public workspace identity before rendering a
+  form, so an unknown portal shows "Portal not found" rather than a form that can
+  only fail.
+
+### Screens
+
+- **Auth** (`CustomerAuthShell`): workspace name, one focused task, link between
+  sign-in and registration, theme toggle. Password reset is intentionally absent.
+- **Dashboard**: four counts (total/open/in-progress/resolved+closed) and five
+  recent requests, all from `GET …/dashboard`; empty state opens the new-request
+  dialog.
+- **Requests**: server-side search + status filter + pagination, card rows showing
+  number, subject, status and updated time. "New request" is a two-field dialog
+  (`NewRequestDialog`); on success it navigates to the new request.
+- **Request detail**: original description, `TicketThread` (public messages only —
+  the client has no internal-note branch), `ReplyComposer` (PUBLIC by definition,
+  draft preserved on failure, duplicate submit blocked), and a details card with
+  status/reference timestamps. A foreign or archived id renders one
+  "Request not available" state, matching the API's indistinguishable `404`.
+- **Profile**: `name` and `phone` editable, email read-only, workspace and account
+  dates, plus an explicit note that email verification and password reset are not
+  available yet.
+
+### Motion, responsiveness, accessibility
+
+- Framer Motion is used only through existing primitives (`PageTransition`,
+  `messageVariants`) inside lazy customer chunks, so it adds nothing to the staff
+  entry bundle; `useReducedMotion()` collapses message animation.
+- One-column phone layout with horizontal section tabs (no drawer); dialog and
+  cards are full-width and stack below `sm`.
+- Every input has an associated label (or `sr-only` label), errors are wired through
+  `aria-describedby`/`aria-invalid`, the thread is an `aria-live` log, loading states
+  announce via `role="status"`, and the layout has a skip link.
+
+### Limitations
+
+- No attachments, no customer-side status changes, no real-time updates (REST +
+  refresh), no customer notifications or email.
+- The staff ticket detail labels portal-opened tickets "Customer (self-service
+  portal)" using `TicketDto.createdByType`; the staff list has no such column.
+- Browser verification of the portal was limited to the flows described in the
+  Prompt 26 report; there are no visual regression tests.

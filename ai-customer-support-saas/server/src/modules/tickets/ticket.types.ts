@@ -12,6 +12,15 @@ export const TICKET_STATUSES = [
 ] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
+/**
+ * Who opened the ticket. `USER` is a workspace member (staff-desk flow);
+ * `CUSTOMER` is an authenticated customer-portal identity. The discriminator
+ * exists because `createdById` holds a User id or a Customer id depending on
+ * this value — it is written by the server and never accepted from a payload.
+ */
+export const TICKET_CREATOR_TYPES = ['USER', 'CUSTOMER'] as const;
+export type TicketCreatorType = (typeof TICKET_CREATOR_TYPES)[number];
+
 /** Ticket triage urgency. Sorted by the `priorityRank` derived field (see model). */
 export const TICKET_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const;
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
@@ -85,8 +94,13 @@ export interface TicketDocument extends TenantScopedDocument {
   priorityRank: number;
   /** The agent (a workspace member's user) currently on the ticket; null = triage queue. */
   agentId: Types.ObjectId | null;
-  /** Staff member (any member role) who opened the ticket; used by the creator cap. */
+  /**
+   * Who opened the ticket: a User id when `createdByType` is USER (staff desk
+   * flow, the creator cap) or a Customer id when it is CUSTOMER (portal).
+   */
   createdById: Types.ObjectId;
+  /** Discriminates what `createdById` references (see TICKET_CREATOR_TYPES). */
+  createdByType: TicketCreatorType;
   tags: string[];
   /** Free-form routing label (e.g. "billing"); optional, workspace-managed. */
   category?: string;

@@ -26,6 +26,12 @@ export interface ConversationMessageCreatedEvent {
   readonly ticketAssigneeId: string | null;
   /** Ticket creator (audience) — included so no extra read is needed. */
   readonly ticketCreatedById: string;
+  /**
+   * Whether the ticket creator is staff or a portal customer. The notification
+   * mapping only addresses USER creators: a Customer id is not a notification
+   * recipient (no staff notification exists for it).
+   */
+  readonly ticketCreatedByType: 'USER' | 'CUSTOMER';
   /** Sender — never notified about their own message. */
   readonly senderId: string;
   readonly senderType: MessageSenderType;

@@ -26,6 +26,21 @@ export interface CustomerDocument extends Document<Types.ObjectId> {
   phone?: string;
   avatarUrl?: string;
   status: CustomerStatus;
+  /**
+   * Customer-portal credential (bcrypt hash, `select: false`). Absent for
+   * customers that only exist as staff-managed records; set when the customer
+   * registers or claims their record through a workspace's customer portal.
+   * NEVER returned by any API — only the auth service reads it explicitly.
+   */
+  passwordHash?: string;
+  /**
+   * True once email ownership has been proven. The customer portal currently
+   * has NO email-verification flow (no verified delivery provider), so this
+   * stays false and is reported honestly; login does not pretend otherwise.
+   */
+  emailVerified: boolean;
+  /** Last successful customer-portal login (portal only, never staff auth). */
+  lastLoginAt?: Date;
   /** Free-form segmentation labels; bounded (max 20 × 40 chars) in the schema. */
   tags: string[];
   /**

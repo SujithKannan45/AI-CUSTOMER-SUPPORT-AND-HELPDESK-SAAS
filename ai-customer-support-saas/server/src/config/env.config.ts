@@ -66,6 +66,13 @@ const envSchema = z.object({
   // non-production, auth.tokens.ts derives a per-process random secret.
   JWT_ACCESS_SECRET: optionalSecret,
   JWT_REFRESH_SECRET: optionalSecret,
+  /**
+   * Optional dedicated signing secret for CUSTOMER-PORTAL access tokens.
+   * When absent it is derived from JWT_ACCESS_SECRET with a domain-separation
+   * prefix, so portal and workspace tokens never verify under one another's
+   * key; set it explicitly to rotate the portal key independently.
+   */
+  CUSTOMER_JWT_ACCESS_SECRET: optionalSecret,
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('7d'),
 

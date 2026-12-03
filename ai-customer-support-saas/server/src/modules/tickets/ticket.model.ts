@@ -7,6 +7,7 @@ import {
 } from 'mongoose';
 
 import {
+  TICKET_CREATOR_TYPES,
   TICKET_PRIORITIES,
   TICKET_PRIORITY_RANKS,
   TICKET_STATUSES,
@@ -106,8 +107,17 @@ const ticketSchema = new Schema<TicketDocument>(
     },
     createdById: {
       type: Schema.Types.ObjectId,
-      ref: 'User',
+      // Polymorphic by design: a User id for staff-opened tickets and a
+      // Customer id for portal-opened ones (see `createdByType`). Deliberately
+      // has no `ref` — Mongoose `refPath` would need a model-name value, and
+      // nothing populates this field (consumers resolve names per module).
       required: [true, 'Creator reference is required'],
+    },
+    createdByType: {
+      type: String,
+      enum: TICKET_CREATOR_TYPES,
+      default: 'USER',
+      required: true,
     },
     tags: {
       type: [String],
