@@ -11,12 +11,20 @@ import {
   logoutCustomer,
   refreshCustomerSession,
   registerCustomer,
+  requestCustomerPasswordReset,
+  resendCustomerVerificationEmail,
+  resetCustomerPassword,
   updateCustomerProfile,
+  verifyCustomerEmail,
 } from './customer-auth.service.js';
 import type {
+  CustomerForgotPasswordInput,
   CustomerLoginInput,
   CustomerProfileUpdateInput,
   CustomerRegisterInput,
+  CustomerResendVerificationInput,
+  CustomerResetPasswordInput,
+  CustomerVerifyEmailInput,
 } from './customer-auth.validation.js';
 import { toPortalWorkspaceDto } from './customer-portal.dto.js';
 import {
@@ -75,14 +83,70 @@ function portalWorkspace(req: Request): WorkspaceDocument {
   return workspace;
 }
 
+/**
+ * Generic public response for the two mail-triggering recovery endpoints.
+ * Wording is deliberate: it describes what MIGHT be sent, never that an
+ * account exists — and it is identical in every case (no enumeration).
+ */
+export const CUSTOMER_RESEND_VERIFICATION_MESSAGE =
+  'If an unverified account exists for this email, a new verification link will be sent.';
+export const CUSTOMER_FORGOT_PASSWORD_MESSAGE =
+  'If an account exists for this email, password reset instructions will be sent.';
+
+/**
+ * Registration does NOT start a session: the account is unverified, so no
+ * refresh cookie is set and no access token is returned.
+ */
 export const registerCustomerController: RequestHandler = asyncHandler(async (req, res) => {
   const result = await registerCustomer(
     portalWorkspace(req),
     req.body as CustomerRegisterInput,
     req,
   );
-  setRefreshCookie(res, result.refreshToken);
   sendSuccess(res, 201, result.payload, req);
+});
+
+export const verifyCustomerEmailController: RequestHandler = asyncHandler(async (req, res) => {
+  const payload = await verifyCustomerEmail(
+    portalWorkspace(req),
+    (req.body as CustomerVerifyEmailInput).token,
+    req,
+  );
+  sendSuccess(res, 200, payload, req);
+});
+
+export const resendCustomerVerificationController: RequestHandler = asyncHandler(
+  async (req, res) => {
+    await resendCustomerVerificationEmail(
+      portalWorkspace(req),
+      req.body as CustomerResendVerificationInput,
+      req,
+    );
+    sendSuccess(
+      res,
+      202,
+      { requested: true, message: CUSTOMER_RESEND_VERIFICATION_MESSAGE },
+      req,
+    );
+  },
+);
+
+export const forgotCustomerPasswordController: RequestHandler = asyncHandler(async (req, res) => {
+  await requestCustomerPasswordReset(
+    portalWorkspace(req),
+    req.body as CustomerForgotPasswordInput,
+    req,
+  );
+  sendSuccess(res, 202, { requested: true, message: CUSTOMER_FORGOT_PASSWORD_MESSAGE }, req);
+});
+
+export const resetCustomerPasswordController: RequestHandler = asyncHandler(async (req, res) => {
+  await resetCustomerPassword(
+    portalWorkspace(req),
+    req.body as CustomerResetPasswordInput,
+    req,
+  );
+  sendSuccess(res, 200, { reset: true }, req);
 });
 
 export const loginCustomerController: RequestHandler = asyncHandler(async (req, res) => {

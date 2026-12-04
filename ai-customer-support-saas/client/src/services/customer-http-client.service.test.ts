@@ -27,7 +27,8 @@ function recordedCalls(): RecordedCall[] {
   return vi.mocked(fetch).mock.calls.map(([input, init]) => {
     const request = init ?? {};
     return {
-      url: String(input),
+      url:
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
       method: request.method ?? 'GET',
       headers: Object.fromEntries(
         Object.entries((request.headers ?? {}) as Record<string, string>).map(([key, value]) => [
@@ -54,8 +55,10 @@ describe('customer http client', () => {
     setCustomerAccessToken('customer-access-1');
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(500, { success: false, error: { code: 'UNEXPECTED', message: 'unexpected call' } }),
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(500, { success: false, error: { code: 'UNEXPECTED', message: 'unexpected call' } }),
+        ),
       ),
     );
   });

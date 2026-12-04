@@ -6,15 +6,23 @@ import { validate } from '../../core/middlewares/validate.middleware.js';
 import {
   customerMeController,
   customerProfileController,
+  forgotCustomerPasswordController,
   loginCustomerController,
   logoutCustomerController,
   refreshCustomerController,
   registerCustomerController,
+  resendCustomerVerificationController,
+  resetCustomerPasswordController,
+  verifyCustomerEmailController,
 } from './customer-auth.controller.js';
 import {
+  customerForgotPasswordSchema,
   customerLoginSchema,
   customerProfileUpdateSchema,
   customerRegisterSchema,
+  customerResendVerificationSchema,
+  customerResetPasswordSchema,
+  customerVerifyEmailSchema,
 } from './customer-auth.validation.js';
 import { requireCustomerAuth, requirePortalWorkspace } from './require-customer-auth.middleware.js';
 
@@ -51,6 +59,42 @@ customerAuthRouter.post(
   sensitiveRouteLimiter,
   validate(customerLoginSchema),
   loginCustomerController,
+);
+
+// ── Account security (Prompt 27) ─────────────────────────────────────────────
+// Every one of these is credential-adjacent and takes the SAME strict limiter
+// (15 min / 20 requests per IP). The two mail-triggering endpoints additionally
+// enforce a per-account cooldown in the service and always answer generically.
+customerAuthRouter.post(
+  '/verify-email',
+  requireWorkspace,
+  sensitiveRouteLimiter,
+  validate(customerVerifyEmailSchema),
+  verifyCustomerEmailController,
+);
+
+customerAuthRouter.post(
+  '/resend-verification',
+  requireWorkspace,
+  sensitiveRouteLimiter,
+  validate(customerResendVerificationSchema),
+  resendCustomerVerificationController,
+);
+
+customerAuthRouter.post(
+  '/forgot-password',
+  requireWorkspace,
+  sensitiveRouteLimiter,
+  validate(customerForgotPasswordSchema),
+  forgotCustomerPasswordController,
+);
+
+customerAuthRouter.post(
+  '/reset-password',
+  requireWorkspace,
+  sensitiveRouteLimiter,
+  validate(customerResetPasswordSchema),
+  resetCustomerPasswordController,
 );
 
 customerAuthRouter.post(

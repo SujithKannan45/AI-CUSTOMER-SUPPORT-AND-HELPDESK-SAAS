@@ -1305,7 +1305,10 @@ the layout.
 | Path | Guard | Screen |
 | --- | --- | --- |
 | `/customer/:workspaceSlug/login` | none | `CustomerLoginPage` |
-| `/customer/:workspaceSlug/register` | none | `CustomerRegisterPage` |
+| `/customer/:workspaceSlug/register` | none | `CustomerRegisterPage` (ends on verification-required) |
+| `/customer/:workspaceSlug/verify-email` | none | `CustomerVerifyEmailPage` (email link) |
+| `/customer/:workspaceSlug/forgot-password` | none | `CustomerForgotPasswordPage` |
+| `/customer/:workspaceSlug/reset-password` | none | `CustomerResetPasswordPage` (email link) |
 | `/customer/:workspaceSlug` | `RequireCustomerAuth` → dashboard | redirect |
 | `/customer/:workspaceSlug/dashboard` | `RequireCustomerAuth` | `CustomerDashboardPage` |
 | `/customer/:workspaceSlug/tickets` | `RequireCustomerAuth` | `CustomerTicketsPage` |
@@ -1332,8 +1335,14 @@ customer `customerAuthService.me`) against its own token store.
 
 ### Screens
 
-- **Auth** (`CustomerAuthShell`): workspace name, one focused task, link between
-  sign-in and registration, theme toggle. Password reset is intentionally absent.
+- **Auth** (`CustomerAuthShell`): workspace name, one focused task, theme toggle.
+  Sign-in links to registration and password recovery; an unverified login shows a
+  verification notice with a resend action and still creates no session.
+- **Account security** (`CustomerAuthShell`, public): the verification page submits
+  the URL token once and renders loading/success/invalid states; the forgot-password
+  page shows the server's generic wording; the reset page validates password +
+  confirmation, handles expired links with "request a new link", and returns to
+  sign-in with a success notice. Tokens are never written to storage.
 - **Dashboard**: four counts (total/open/in-progress/resolved+closed) and five
   recent requests, all from `GET …/dashboard`; empty state opens the new-request
   dialog.
@@ -1345,9 +1354,9 @@ customer `customerAuthService.me`) against its own token store.
   draft preserved on failure, duplicate submit blocked), and a details card with
   status/reference timestamps. A foreign or archived id renders one
   "Request not available" state, matching the API's indistinguishable `404`.
-- **Profile**: `name` and `phone` editable, email read-only, workspace and account
-  dates, plus an explicit note that email verification and password reset are not
-  available yet.
+- **Profile**: `name` and `phone` editable, email read-only (verified at
+  activation), workspace and account dates, and a note that password-reset links
+  are sent to that address.
 
 ### Motion, responsiveness, accessibility
 
@@ -1363,7 +1372,8 @@ customer `customerAuthService.me`) against its own token store.
 ### Limitations
 
 - No attachments, no customer-side status changes, no real-time updates (REST +
-  refresh), no customer notifications or email.
+  refresh), no customer reply notifications. Account-security email exists, but
+  real SMTP/SES delivery is unverified in this repository.
 - The staff ticket detail labels portal-opened tickets "Customer (self-service
   portal)" using `TicketDto.createdByType`; the staff list has no such column.
 - Browser verification of the portal was limited to the flows described in the

@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose';
 
 import {
+  CUSTOMER_AUTH_EMAIL_TYPES,
   EMAIL_DELIVERY_STATUSES,
   NOTIFICATION_TYPES,
   type EmailDeliveryDocument,
@@ -32,9 +33,20 @@ const emailDeliverySchema = new Schema<EmailDeliveryDocument>(
       ref: 'Workspace',
       required: [true, 'Workspace reference is required'],
     },
+    /**
+     * Which identity system the recipient belongs to. Ledger rows are kept in
+     * one collection (one email system), but a Customer id can never be
+     * mistaken for a staff User id: notification mail is USER, portal
+     * account-security mail is CUSTOMER.
+     */
+    recipientType: {
+      type: String,
+      enum: ['USER', 'CUSTOMER'],
+      default: 'USER',
+      required: true,
+    },
     recipientId: {
       type: Schema.Types.ObjectId,
-      ref: 'User',
       required: [true, 'Recipient is required'],
     },
     notificationId: {
@@ -51,7 +63,7 @@ const emailDeliverySchema = new Schema<EmailDeliveryDocument>(
     },
     templateKey: {
       type: String,
-      enum: NOTIFICATION_TYPES,
+      enum: [...NOTIFICATION_TYPES, ...CUSTOMER_AUTH_EMAIL_TYPES],
       required: true,
     },
     title: {

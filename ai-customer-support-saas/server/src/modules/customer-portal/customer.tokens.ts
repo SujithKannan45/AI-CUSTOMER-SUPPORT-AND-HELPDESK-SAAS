@@ -68,18 +68,30 @@ function parseDuration(value: string): number {
   return Number(match[1]) * multipliers[unit]!;
 }
 
-/** Minimal portal claim set — identity only, authorization is resolved per request. */
+/**
+ * Minimal portal claim set — identity only, authorization is resolved per
+ * request.
+ *
+ * `cv` is the customer's `credentialVersion`. A password reset bumps it, so
+ * every already-issued portal access token stops verifying immediately
+ * (without a session lookup on each request). Staff tokens have no such claim
+ * and never reach this verifier.
+ */
 interface CustomerAccessJwtPayload {
   sub: string;
   type: 'customer_access';
   aud: string;
   iat: number;
   exp: number;
+  cv: number;
 }
 
 /** Signs a short-lived portal access JWT for one customer. */
-export async function signCustomerAccessToken(customerId: string): Promise<string> {
-  return new SignJWT({ type: 'customer_access' })
+export async function signCustomerAccessToken(
+  customerId: string,
+  credentialVersion: number,
+): Promise<string> {
+  return new SignJWT({ type: 'customer_access', cv: credentialVersion })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(customerId)
     .setAudience(CUSTOMER_ACCESS_AUDIENCE)
@@ -103,7 +115,8 @@ export async function verifyCustomerAccessToken(token: string): Promise<Customer
       typed.type !== 'customer_access' ||
       typed.aud !== CUSTOMER_ACCESS_AUDIENCE ||
       typeof typed.sub !== 'string' ||
-      typed.sub.length === 0
+      typed.sub.length === 0 ||
+      typeof typed.cv !== 'number'
     ) {
       throw new Error('unexpected claims');
     }
@@ -125,4 +138,14 @@ export {
   hashPassword,
   hashToken,
   verifyPassword,
+} from '../auth/auth.tokens.js';
+
+/**
+ * One-time token lifetimes — the SAME configured knobs the workspace auth
+ * flows use (`AUTH_VERIFY_EMAIL_TTL`, `AUTH_PASSWORD_RESET_TTL`), so there is
+ * one place to change token lifetimes, not two divergent policies.
+ */
+export {
+  PASSWORD_RESET_TTL_SECONDS as CUSTOMER_PASSWORD_RESET_TTL_SECONDS,
+  VERIFY_EMAIL_TTL_SECONDS as CUSTOMER_VERIFY_EMAIL_TTL_SECONDS,
 } from '../auth/auth.tokens.js';

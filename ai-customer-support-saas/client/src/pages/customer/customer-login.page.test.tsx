@@ -112,6 +112,49 @@ describe('CustomerLoginPage', () => {
     expect(state.customer?.email).toBe('ivan@example.com');
   });
 
+  it('offers password recovery from the sign-in form', async () => {
+    renderPage();
+
+    const link = await screen.findByRole('link', { name: /Forgot password\?/i });
+    expect(link).toHaveAttribute('href', '/customer/acme/forgot-password');
+  });
+
+  it('shows the verification-required state, refuses the session and offers a resend', async () => {
+    vi.spyOn(customerAuthService, 'login').mockRejectedValue(
+      new HttpApiError('Verify your email address before signing in.', {
+        status: 403,
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+      }),
+    );
+    renderPage();
+
+    await userEvent.type(await screen.findByLabelText(/Email/), 'ivan@example.com');
+    await userEvent.type(screen.getByLabelText(/Password/), 'Portal-pass-9');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    expect(await screen.findByText('Verify your email before signing in')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Resend verification link/i })).toBeInTheDocument();
+    expect(useCustomerSessionStore.getState().status).not.toBe('authenticated');
+    expect(screen.queryByText('Customer dashboard')).not.toBeInTheDocument();
+  });
+
+  it('does not treat a verification-required response as bad credentials', async () => {
+    vi.spyOn(customerAuthService, 'login').mockRejectedValue(
+      new HttpApiError('Verify your email address before signing in.', {
+        status: 403,
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+      }),
+    );
+    renderPage();
+
+    await userEvent.type(await screen.findByLabelText(/Email/), 'ivan@example.com');
+    await userEvent.type(screen.getByLabelText(/Password/), 'Portal-pass-9');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    await screen.findByText('Verify your email before signing in');
+    expect(screen.queryByText('Email or password is incorrect.')).not.toBeInTheDocument();
+  });
+
   it('explains an unknown portal instead of showing a form that cannot work', async () => {
     vi.spyOn(customerAuthService, 'getPortalInfo').mockRejectedValue(
       new HttpApiError('Portal not found', { status: 404, code: 'NOT_FOUND' }),

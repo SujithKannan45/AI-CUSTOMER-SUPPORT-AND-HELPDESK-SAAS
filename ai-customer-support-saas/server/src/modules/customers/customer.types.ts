@@ -34,11 +34,17 @@ export interface CustomerDocument extends Document<Types.ObjectId> {
    */
   passwordHash?: string;
   /**
-   * True once email ownership has been proven. The customer portal currently
-   * has NO email-verification flow (no verified delivery provider), so this
-   * stays false and is reported honestly; login does not pretend otherwise.
+   * True once email ownership has been proven through the customer portal's
+   * verification link (Prompt 27). Unverified accounts cannot sign in; the
+   * credential itself still exists so a staff-managed record can be claimed.
    */
   emailVerified: boolean;
+  /**
+   * Credential generation, embedded in portal access tokens (`cv` claim).
+   * Incremented by a password reset so every previously issued access token is
+   * rejected without a per-request session lookup.
+   */
+  credentialVersion: number;
   /** Last successful customer-portal login (portal only, never staff auth). */
   lastLoginAt?: Date;
   /** Free-form segmentation labels; bounded (max 20 × 40 chars) in the schema. */

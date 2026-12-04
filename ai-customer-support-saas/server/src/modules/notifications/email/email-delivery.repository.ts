@@ -1,7 +1,7 @@
 import { type Types , type FilterQuery } from 'mongoose';
 
 import { assertTenantScope, tenantFilter } from '../../../database/tenant.js';
-import type { EmailDeliveryDocument, NotificationType } from '../notification.types.js';
+import type { EmailDeliveryDocument, EmailTemplateKey } from '../notification.types.js';
 
 import {
   EmailDeliveryModel,
@@ -24,10 +24,12 @@ import {
 
 export interface CreateEmailDeliveryInput {
   readonly workspaceId: Types.ObjectId;
+  /** USER (staff notification mail) or CUSTOMER (portal account security). */
+  readonly recipientType?: 'USER' | 'CUSTOMER';
   readonly recipientId: Types.ObjectId;
   readonly notificationId: Types.ObjectId | null;
   readonly to: string;
-  readonly templateKey: NotificationType;
+  readonly templateKey: EmailTemplateKey;
   readonly title: string;
   readonly body: string;
   readonly eventKey: string;
@@ -55,6 +57,7 @@ export async function createEmailDeliveryIfAbsent(
   try {
     const delivery = await EmailDeliveryModel.create({
       ...tenantFilter(input.workspaceId),
+      recipientType: input.recipientType ?? 'USER',
       recipientId: input.recipientId,
       notificationId: input.notificationId,
       to: input.to,

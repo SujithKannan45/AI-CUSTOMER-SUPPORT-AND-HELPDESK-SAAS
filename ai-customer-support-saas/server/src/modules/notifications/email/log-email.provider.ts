@@ -1,4 +1,7 @@
-import { isProduction } from '../../../config/env.config.js';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+
+import { env, isProduction } from '../../../config/env.config.js';
 import { logger } from '../../../core/logger/logger.js';
 
 import {
@@ -37,6 +40,7 @@ class LogEmailProvider implements EmailProvider {
 
     this.outbox.push(message);
     if (this.outbox.length > OUTBOX_CAPACITY) this.outbox.shift();
+    this.captureToFile(message);
 
     logger.info(
       { to: message.to, subject: message.subject, templateKey: message.templateKey, provider: 'log' },
@@ -53,6 +57,34 @@ class LogEmailProvider implements EmailProvider {
   /** Verification hook: drops the in-memory outbox. */
   public clear(): void {
     this.outbox.length = 0;
+  }
+
+  /**
+   * Development-only local mail capture. With `DEV_EMAIL_OUTBOX_DIR` set, the
+   * accepted message (including its one-time link) is appended as one JSON
+   * line so a developer can open the real link in a browser without a real
+   * inbox. Never runs in production; failures are ignored (capture is a
+   * convenience, not part of the delivery contract).
+   */
+  private captureToFile(message: EmailMessage): void {
+    const dir = env.DEV_EMAIL_OUTBOX_DIR;
+    if (dir === undefined || isProduction) return;
+    try {
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(
+        path.join(dir, 'outbox.jsonl'),
+        `${JSON.stringify({
+          to: message.to,
+          subject: message.subject,
+          templateKey: message.templateKey,
+          text: message.text,
+          at: new Date().toISOString(),
+        })}\n`,
+        'utf8',
+      );
+    } catch {
+      // Best-effort development capture only.
+    }
   }
 }
 

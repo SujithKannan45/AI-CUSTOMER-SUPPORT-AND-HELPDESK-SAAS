@@ -4,7 +4,12 @@ import { env } from '../../../config/env.config.js';
 import { logger } from '../../../core/logger/logger.js';
 import { findActiveUserContact } from '../../users/user.repository.js';
 import { findWorkspaceById } from '../../workspaces/workspace.repository.js';
-import type { EmailDeliveryStatus, NotificationType } from '../notification.types.js';
+import {
+  isNotificationType,
+  type CustomerAuthEmailType,
+  type EmailDeliveryStatus,
+  type NotificationType,
+} from '../notification.types.js';
 
 import {
   claimEmailDelivery,
@@ -126,6 +131,19 @@ export async function attemptEmailDelivery(
 
   const provider = resolveEmailProvider();
 
+  // Customer account-security mail is rendered at send time (the one-time
+  // token is never persisted), so a retry could not rebuild its link. Such a
+  // row is terminal: the customer requests a fresh link instead.
+  if (!isNotificationType(delivery.templateKey)) {
+    await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
+      status: 'FAILED',
+      errorCode: 'EMAIL_TEMPLATE_RETRY_UNSUPPORTED',
+      nextAttemptAt: null,
+      provider: provider.name,
+    });
+    return 'FAILED';
+  }
+
   if (delivery.attempts > delivery.maxAttempts) {
     await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
       status: 'FAILED',
@@ -210,6 +228,116 @@ export interface SweepResult {
   readonly accepted: number;
   readonly retried: number;
   readonly failed: number;
+}
+
+export interface CustomerAuthEmailRequest {
+  readonly workspaceId: Types.ObjectId;
+  readonly customerId: Types.ObjectId;
+  readonly to: string;
+  readonly templateKey: CustomerAuthEmailType;
+  /** Content-safe headline for the ledger — no token, no link. */
+  readonly title: string;
+  /** Content-safe one-liner for the ledger — no token, no link. */
+  readonly body: string;
+  readonly eventKey: string;
+  /** Fully rendered message; carries the one-time link and is never stored. */
+  readonly message: {
+    readonly subject: string;
+    readonly text: string;
+    readonly html: string;
+  };
+}
+
+export interface CustomerAuthEmailOutcome {
+  /** True when this call created the ledger row. */
+  readonly queued: boolean;
+  readonly status: EmailDeliveryStatus | null;
+  /** Provider ACCEPTED the message during this call (not inbox delivery). */
+  readonly accepted: boolean;
+}
+
+/**
+ * Sends ONE customer account-security email through the SAME ledger and
+ * provider adapter as notification mail — deliberately not a second email
+ * system.
+ *
+ * Differences from notification delivery, both intentional:
+ * - The rendered body is NOT persisted (it contains a one-time token), so the
+ *   ledger row carries only a content-safe title/body and the send is a
+ *   single attempt. A failure is recorded as FAILED and reported honestly;
+ *   the customer can request a new link, which issues a new token.
+ * - Nothing here is gated by NOTIFICATION_EMAIL_ENABLED: verifying an address
+ *   or recovering an account is security-critical, not a notification
+ *   preference.
+ * - Never throws: the caller decides how to present an accepted/failed send.
+ */
+export async function deliverCustomerAuthEmail(
+  request: CustomerAuthEmailRequest,
+): Promise<CustomerAuthEmailOutcome> {
+  const enqueued = await createEmailDeliveryIfAbsent({
+    workspaceId: request.workspaceId,
+    recipientType: 'CUSTOMER',
+    recipientId: request.customerId,
+    notificationId: null,
+    to: request.to,
+    templateKey: request.templateKey,
+    title: request.title,
+    body: request.body,
+    eventKey: request.eventKey,
+    maxAttempts: 1,
+  });
+  if (enqueued === null) {
+    return { queued: false, status: null, accepted: false };
+  }
+  if (!enqueued.created && enqueued.delivery.status !== 'PENDING') {
+    return { queued: false, status: enqueued.delivery.status, accepted: false };
+  }
+
+  const delivery = await claimEmailDelivery(request.workspaceId, enqueued.delivery._id);
+  if (delivery === null) {
+    return { queued: enqueued.created, status: null, accepted: false };
+  }
+
+  const provider = resolveEmailProvider();
+  try {
+    const receipt = await provider.send({
+      to: request.to,
+      subject: request.message.subject,
+      text: request.message.text,
+      html: request.message.html,
+      templateKey: request.templateKey,
+    });
+    await markEmailDeliverySent(request.workspaceId, delivery._id, {
+      provider: provider.name,
+      acceptedAt: receipt.acceptedAt,
+    });
+    return { queued: enqueued.created, status: 'SENT', accepted: true };
+  } catch (error: unknown) {
+    const normalized =
+      error instanceof EmailProviderError
+        ? error
+        : new EmailProviderError(
+            'EMAIL_PROVIDER_UNEXPECTED',
+            'Unexpected email provider failure',
+            true,
+          );
+    await markEmailDeliveryUnsuccessful(request.workspaceId, delivery._id, {
+      status: 'FAILED',
+      errorCode: normalized.code,
+      nextAttemptAt: null,
+      provider: provider.name,
+    });
+    // Metadata only: no address, no body, no token, no provider stack trace.
+    logger.warn(
+      {
+        deliveryId: delivery._id.toHexString(),
+        templateKey: request.templateKey,
+        errorCode: normalized.code,
+      },
+      'customer auth email delivery failed',
+    );
+    return { queued: enqueued.created, status: 'FAILED', accepted: false };
+  }
 }
 
 /**

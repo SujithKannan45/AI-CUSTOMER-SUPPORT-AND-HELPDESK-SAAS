@@ -108,6 +108,25 @@ const envSchema = z.object({
   NOTIFICATION_EMAIL_RETRY_BASE_MS: z.coerce.number().int().positive().default(30_000),
   /** Selection/SMTP timeout per email attempt (ms). */
   EMAIL_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  /**
+   * Development-only local mail capture (Prompt 27). When set, the "log"
+   * provider appends every accepted message — including one-time customer
+   * account-service links — to `<dir>/outbox.jsonl` so a developer can open
+   * the real link without a real inbox. Ignored in production (where the
+   * "log" provider cannot boot at all).
+   */
+  DEV_EMAIL_OUTBOX_DIR: optionalNonEmptyString,
+  /**
+   * Minimum seconds between two account-security emails (customer email
+   * verification or password reset) for the same account. 0 disables the
+   * cooldown, which verification drivers use.
+   */
+  CUSTOMER_AUTH_EMAIL_COOLDOWN_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .default(60),
   /** Upper bound on recipients notified by ONE fan-out event (queue-wide events). */
   NOTIFICATION_MAX_RECIPIENTS: z.coerce.number().int().positive().max(200).default(25),
 

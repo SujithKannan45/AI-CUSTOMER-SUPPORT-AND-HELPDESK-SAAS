@@ -1,18 +1,20 @@
 # Customer Portal & Customer Authentication
 
-Prompt 26 adds a **second, independent identity system** to the application: people
-who receive support from a workspace can register, sign in and use a customer
-portal that shows only their own requests. Workspace authentication (owners,
-admins, agents) is unchanged and neither system can satisfy the other's
-guards.
+Prompts 26–27 add a **second, independent identity system** to the application:
+people who receive support from a workspace can register, verify their email,
+sign in, recover their password and use a customer portal that shows only their
+own requests. Workspace authentication (owners, admins, agents) is unchanged and
+neither system can satisfy the other's guards.
 
 ```
-workspace staff ── /api/v1/auth/* + /api/v1/tickets, /customers, /analytics …
+workspace staff ── /api/v1/auth/* + /api/v1/workspaces/:id/...
                    cookie `refresh_token`     · JWT aud `access`      · User + WorkspaceMember
 
 customer        ── /api/v1/customer-portal/:workspaceSlug/* + /auth/*
                    cookie `customer_refresh_token` · JWT aud `customer-portal` · Customer
-                   UI: /customer/:workspaceSlug/{login,register,dashboard,tickets,profile}
+                   UI: /customer/:workspaceSlug/{login,register,verify-email,
+                                                forgot-password,reset-password,
+                                                dashboard,tickets,profile}
 ```
 
 ## 1. Identity model
@@ -24,8 +26,9 @@ reference `Customer._id` and that history must survive the customer signing up.
 | Field | Notes |
 | --- | --- |
 | `passwordHash` | bcrypt, `select: false` — never leaves the repository layer |
-| `emailVerified` | `false`; no customer verification flow exists yet (see §8) |
-| `lastLoginAt` | set on successful login/registration |
+| `emailVerified` | `false` on registration/claim; `true` only after the emailed link is consumed. **Login is refused until then.** |
+| `credentialVersion` | Monotonic counter embedded in portal access tokens (`cv` claim); bumped by a password reset so every previously issued access token is rejected immediately |
+| `lastLoginAt` | set on successful login only (registration no longer counts as a login) |
 | `status` | `active` / `blocked`; blocked customers are refused at login and on every request |
 | `workspaceId` | server-owned; the portal never accepts a workspace id from a client |
 
@@ -40,9 +43,10 @@ Support teams can create customers before those customers ever sign in. On
 registration the server looks up the email **inside the resolved workspace**:
 
 - record exists, no credential → it is **claimed**: name kept, `passwordHash` set,
-  history (tickets/conversations) preserved, response is `201`;
-- record exists, already has a credential → `409 CUSTOMER_EXISTS` (generic
-  "an account already exists" message), never a silent overwrite;
+  history (tickets/conversations) preserved, the record starts **unverified**, and
+  the response is `201` with no session;
+- record exists, already has a credential → `409` (generic "an account already
+  exists" message), never a silent overwrite;
 - no record → a new customer is created in that workspace.
 
 This avoids duplicate customer rows while never letting a stranger take over a
@@ -53,20 +57,24 @@ credentialed account.
 The tenant is selected by the **workspace slug in the URL path**, which the server
 resolves against `Workspace` (archived workspaces are treated as not found, `404`).
 
-- Registration/login are addressed as `/api/v1/customer-portal/:workspaceSlug/auth/*`.
+- Every credential and recovery endpoint is addressed as
+  `/api/v1/customer-portal/:workspaceSlug/auth/*`.
 - `GET /api/v1/customer-portal/:workspaceSlug` is public and returns only
   `{ name, slug }` so the login screen can say which team it belongs to.
 - The customer's **stored** `workspaceId` must equal the slug's workspace on every
   authenticated request (`requireCustomerAuth`); a token minted for workspace A is
   rejected with `401` under workspace B's slug.
-- No endpoint accepts a `workspaceId`, `customerId`, `role` or `status` from the
-  client; extra keys are rejected by `.strict()` Zod schemas (`422`).
+- One-time tokens carry `workspaceId` and every lookup includes it, so a
+  verification or reset link minted in workspace A is **invalid** under workspace
+  B's slug (never merely "forbidden").
+- No endpoint accepts a `workspaceId`, `customerId`, `role`, `status` or token
+  hash from the client; extra keys are rejected by `.strict()` Zod schemas (`422`).
 
 ## 3. Tokens, cookies and CSRF
 
 | | Staff | Customer |
 | --- | --- | --- |
-| Access token | JWT, `aud: 'access'` | JWT, `aud: 'customer-portal'`, `type: 'customer_access'` |
+| Access token | JWT, `aud: 'access'` | JWT, `aud: 'customer-portal'`, `type: 'customer_access'`, `cv` |
 | Secret | `JWT_ACCESS_SECRET` | `CUSTOMER_JWT_ACCESS_SECRET` or derived `customer-portal:<JWT_ACCESS_SECRET>` |
 | Refresh token | `refresh_tokens` collection | `customer_sessions` collection |
 | Refresh cookie | `refresh_token`, path `/api/v1/auth` | `customer_refresh_token`, path `/api/v1/customer-portal` |
@@ -77,22 +85,22 @@ resolves against `Workspace` (archived workspaces are treated as not found, `404
 Properties that matter:
 
 - `verifyAccessToken` and `verifyCustomerAccessToken` use different secrets **and**
-  different audiences, and each checks its own `type` claim. A customer token on a
-  staff route is `401`, and a staff token on a portal route is `401` (both covered
-  by `verify:customer-portal`).
+  different audiences, and each checks its own `type` claim (`cv` is required on
+  customer tokens). A customer token on a staff route is `401`, and a staff token
+  on a portal route is `401` (covered by both customer drivers).
 - Refresh tokens are stored only as SHA-256 hashes, with a session family id; a
-  replayed token revokes the family.
+  replayed token revokes the family. A refresh is additionally refused when the
+  account is unverified, blocked or its `credentialVersion` changed.
 - The portal cookie is scoped to `/api/v1/customer-portal`, so the browser does not
   send it to workspace APIs and vice versa.
 - **CSRF**: like the workspace session, the refresh cookie is `SameSite=Strict`, and
   the access token lives only in page memory (never `localStorage`), so state-changing
   requests require a token the browser will not attach cross-site. The portal adds no
-  new cross-site cookie surface. Registration/login rate limiting and generic errors
-  apply on top.
-- Login and registration use the existing `sensitiveRouteLimiter` (20 requests /
-  15 min per IP). Auth errors are generic: unknown email and wrong password return
-  the identical `401` body (verified by the driver), and duplicate registration
-  returns a generic `409`.
+  new cross-site cookie surface.
+- Sensitive endpoints (register, login, refresh, verify, resend, forgot, reset) use
+  the existing `sensitiveRouteLimiter` (20 requests / 15 min per IP) plus a
+  **per-account email cooldown** (`CUSTOMER_AUTH_EMAIL_COOLDOWN_SECONDS`, default
+  60 s) on the two mail-triggering flows.
 
 ## 4. API surface
 
@@ -101,8 +109,12 @@ All paths are relative to `/api/v1/customer-portal/:workspaceSlug`.
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/` | public | workspace display identity `{ name, slug }` |
-| `POST` | `/auth/register` | public | create/claim account, start session |
-| `POST` | `/auth/login` | public | credentials → profile + access token |
+| `POST` | `/auth/register` | public | create/claim an **unverified** account, email a link; **no session** |
+| `POST` | `/auth/verify-email` | public | consume a verification token → `emailVerified: true` |
+| `POST` | `/auth/resend-verification` | public | replace the link and email it (generic `202`) |
+| `POST` | `/auth/login` | public | credentials → profile + access token (cookie set) |
+| `POST` | `/auth/forgot-password` | public | request a reset link (generic `202`) |
+| `POST` | `/auth/reset-password` | public | consume a reset token, set the new password, revoke sessions |
 | `POST` | `/auth/refresh` | refresh cookie | rotate session, new access token |
 | `POST` | `/auth/logout` | cookie | revoke session, clear cookie |
 | `GET` | `/auth/me` | customer | session probe (customer + workspace) |
@@ -118,11 +130,130 @@ Response envelopes use the existing `sendSuccess` shape (`{ success, data, meta 
 Portal ticket/message payloads are the DTO itself (staff routes wrap in
 `{ ticket }` / `{ message }`).
 
+`POST /auth/register` answers `201 { customer, workspace, emailVerificationRequired: true,
+verificationEmailAccepted }` — deliberately **without tokens**. `verificationEmailAccepted`
+reports the provider's acceptance honestly; it is `false` when delivery failed.
+
 The portal DTOs **omit** assignee, priority, tags, SLA/due dates, resolution notes,
 archival state, internal notes, conversation ids, workspace ids and agent ids.
 `createdById` is the customer's own id; the portal never exposes staff ids.
 
-## 5. Authorization boundaries
+## 5. Email verification (Prompt 27)
+
+```
+register ── create/claim unverified ── issue token ── email link ── 201 (no session)
+                                                    │
+customer opens /customer/:slug/verify-email?token=…│
+   └─ POST /auth/verify-email ─ consume atomically ─ emailVerified = true ─ 200
+login ─ credentials ok ─ emailVerified? ── no → 403 EMAIL_VERIFICATION_REQUIRED (no session)
+                                        └─ yes → session + access token
+```
+
+- **Token storage** (`customer_auth_tokens`): one row per
+  `(workspaceId, customerId, purpose)`, SHA-256 hash only (`select: false`), explicit
+  `expiresAt`, `consumedAt`, `revokedAt`, `lastIssuedAt`. The raw token exists only
+  in the rendered email.
+- **Single use + race safety**: consumption is one atomic
+  `findOneAndUpdate` matching `tokenHash`, `purpose`, `workspaceId`,
+  `consumedAt: null`, `revokedAt: null` and `expiresAt > now`. Two simultaneous
+  requests cannot both succeed (asserted by the driver).
+- **Expiry** is validated in the query; a TTL index (`expiresAt`, `expireAfterSeconds:
+  0`) only performs housekeeping, so an expired-but-present row still fails.
+- **Resend** replaces the previous link (same unique row), so the older email stops
+  working immediately, and is throttled per account by the cooldown. The response is
+  always the same generic `202`, no matter whether the email is unknown, verified,
+  blocked or recently emailed.
+- **Login enforcement**: correct credentials on an unverified account return
+  `403 { code: 'EMAIL_VERIFICATION_REQUIRED' }` **before** any session or refresh
+  token exists. `requireCustomerAuth` also refuses unverified customers, so a token
+  from an old deployment cannot be used after the policy change.
+- **Prompt 26 migration**: existing credentialed customers are `emailVerified:
+  false`. They must NOT be auto-verified (that would make verification theatre);
+  instead login tells them to verify and `resend-verification` issues a fresh link
+  without registering again. In local development, the log provider's captured link
+  (see §7) is the way to complete it.
+
+## 6. Password recovery (Prompt 27)
+
+```
+POST /auth/forgot-password ─ resolve workspace from slug ─ find verified, credentialed,
+                              active account ─ issue reset token ─ email link ─ 202 generic
+customer opens /customer/:slug/reset-password?token=…
+   └─ POST /auth/reset-password { token, password }
+        consume atomically → validate policy → bcrypt hash → credentialVersion += 1
+        → revoke ALL customer sessions → invalidate other reset links → 200
+```
+
+- Only a **verified** credentialed account receives a reset email; unverified
+  accounts use verification instead, so a reset link can never double as a
+  verification bypass. Every request answers the identical generic `202`.
+- Reset tokens use the same hashed, single-use, workspace-scoped store with purpose
+  `password_reset`; a new request replaces the previous outstanding link.
+- **Session revocation** is complete:
+  - refresh sessions are revoked in `customer_sessions` (the cookie stops working
+    immediately);
+  - `credentialVersion` is incremented in the same single-document write, so every
+    **access token** issued before the reset is rejected by the middleware;
+  - other outstanding reset tokens are invalidated;
+  - workspace (staff) sessions and other customers' sessions are untouched
+    (asserted by the driver).
+- A best-effort "your password was changed" email is sent after a successful reset.
+  It carries no link or token and never blocks the reset.
+- Single use and concurrency are enforced by the same atomic consume; a replay is
+  `400` with a generic message.
+
+## 7. Email templates and delivery integration
+
+There is **one** email system: the `EmailAdapter`/provider factory and the
+`email_deliveries` ledger from Prompt 16 are reused (no second queue, no second
+provider path).
+
+- Three customer templates are rendered in
+  `customer-portal/customer-auth.emails.ts`: verification, password reset and the
+  optional password-changed confirmation. Each has a subject, workspace identity,
+  the action link, expiry and "if you did not request this" guidance, plus a
+  plain-text alternative. Every dynamic value is HTML-escaped and subjects are
+  collapsed to one line.
+- Links are built from the configured `CLIENT_URL` and the workspace slug; a
+  request's `Host` header or a client-supplied redirect is never used.
+- Delivery rows are written by `deliverCustomerAuthEmail` through the same
+  repository primitives (`createEmailDeliveryIfAbsent`, `claimEmailDelivery`,
+  `markEmailDeliverySent/Unsuccessful`) with `recipientType: 'CUSTOMER'`. One row
+  per **issued link** (the event key includes the issuance timestamp), so repeated
+  requests cannot silently suppress a needed email, and a retried request cannot
+  duplicate one.
+- The rendered body (which contains the one-time token) is **never persisted**:
+  the ledger stores only a content-safe title/body, and therefore these sends are
+  single-attempt. A failure is recorded `FAILED` with a stable error code and
+  reported as `verificationEmailAccepted: false`; the customer requests a new link.
+  Nothing claims "delivered" — `SENT` means the provider accepted the message.
+- Notification mail is unaffected: `NON-CUSTOMER` rows keep their retry/backoff
+  behaviour, and the sweep refuses to retry customer-auth rows (it cannot rebuild a
+  token it never stored).
+
+### Development mail capture
+
+`EMAIL_PROVIDER=log` (the development default) accepts messages and writes
+subject/recipient to the log — never the body. To open real links locally, set:
+
+```bash
+DEV_EMAIL_OUTBOX_DIR=./data/dev-outbox
+```
+
+Each accepted message (including customer account-service links) is appended as one
+JSON line to `<dir>/outbox.jsonl`. This capture is development-only: the `log`
+provider refuses to run in production, and the capture is ignored when
+`NODE_ENV=production`.
+
+### Real provider status
+
+SMTP/SES adapters exist and are selected by configuration, but **no real
+SMTP/SES delivery has been verified in this repository** (no credentials/verified
+sender were available). Production requires `EMAIL_PROVIDER=smtp|ses`,
+`EMAIL_FROM_ADDRESS`, `SMTP_*`, and a verified sending domain; delivery webhooks and
+bounce handling do not exist yet.
+
+## 8. Authorization boundaries
 
 - **Ownership**: every ticket/message query includes `customerId: <token customer>`
   and `workspaceId`. A foreign ticket id is `404` — indistinguishable from a missing
@@ -134,54 +265,72 @@ archival state, internal notes, conversation ids, workspace ids and agent ids.
   escalation or archival. Archived tickets read as `404`.
 - **No workspace surfaces**: portal tokens are rejected (`401`) on analytics,
   escalations, AI agent, knowledge base, customers and ticket-status routes.
-- **Workspace changes**: there is no endpoint and no schema field for it; the slug
-  must match the stored membership.
+- **Account security is self-scoped**: verification/reset tokens are consumed by
+  hash + workspace only; there is no route that accepts a customer id, so a
+  customer cannot verify or reset another customer's account, and reset revokes
+  only the authenticated account's sessions.
 - **Notifications**: customer ids are never resolved as staff notification
   recipients (`notification.mapping.ts`), so a portal reply cannot address a
   workspace user record.
 
 Ticket creation from the portal sets `createdByType: 'CUSTOMER'` with
 `createdById = customer id`. The field defaults to `'USER'` so all existing tickets
-and staff flows are unchanged; the staff ticket DTO now includes it, and the staff
+and staff flows are unchanged; the staff ticket DTO includes it, and the staff
 ticket detail labels these as "Customer (self-service portal)".
 
-## 6. Frontend
+## 9. Frontend
 
-- Routes: `/customer/:workspaceSlug/login`, `/register`, `/dashboard`, `/tickets`,
-  `/tickets/:ticketId`, `/profile` (all lazy chunks). `/customer/:workspaceSlug`
-  redirects to its dashboard.
+- Routes (all lazy chunks): `/customer/:workspaceSlug/login`, `/register`,
+  `/verify-email`, `/forgot-password`, `/reset-password`, `/dashboard`, `/tickets`,
+  `/tickets/:ticketId`, `/profile`. `/customer/:workspaceSlug` redirects to its
+  dashboard.
 - `RequireCustomerAuth` resolves the customer session (cookie → access token →
   `/auth/me`), shows explicit loading/error states, redirects anonymous visitors to
   **that portal's** login and remembers the target. It never consults the workspace
-  session.
+  session. The account-security screens are public by necessity (they arrive from an
+  email and have no session).
 - `customer-http-client.service.ts` owns the customer access token in memory and the
   customer refresh flow (single-flight, one retry, then session end). It never calls
   the staff refresh route. `customer-session.store.ts` is separate from
   `features/auth/auth.store.ts`.
+- **Registration** ends on a verification-required screen: check-your-email copy,
+  an honest "could not be sent" variant when the provider refused, a resend action
+  and a link back to sign-in. It never starts a session or navigates to the
+  dashboard.
+- **Login** distinguishes `401` (generic bad credentials) from
+  `403 EMAIL_VERIFICATION_REQUIRED` (verification notice + resend, still no session)
+  and links "Forgot password?".
+- **Verification** page submits the URL token exactly once, shows loading, success
+  or invalid/expired states, and never persists the token.
+- **Forgot password** shows the server's generic wording (never "we sent it to your
+  address"), with a rate-limit message and no account-existence hints.
+- **Reset password** validates the new password + confirmation client-side, handles
+  expired/invalid links with a "request a new link" action, and returns to sign-in
+  with a success notice on completion.
 - The portal layout is deliberately different from the staff `AppLayout`: horizontal
   section tabs, no sidebar, no admin navigation, no notification centre.
-- Dashboard counts come from `GET /dashboard` (live aggregation of the customer's
-  tickets); recent requests are the API's five most recent.
 - Portal pages render Framer Motion through the existing `PageTransition` /
   `messageVariants` and honour `prefers-reduced-motion`; all portal code lives in
   lazy route chunks, so none of it (or Framer Motion) is added to the entry bundle.
-- No real-time claims: messaging is REST with refresh; the UI says so implicitly by
-  not promising live updates.
 
-## 7. Local development and testing
+## 10. Local development and testing
 
 ```bash
-# backend
-cd server && npm run dev            # http://localhost:4000
+# backend (needs MONGODB_URI; see server/.env / npm run db:memory)
+PORT=8000 npm run dev:server           # http://localhost:8000
+
+# optional: capture account-service emails as JSON lines
+DEV_EMAIL_OUTBOX_DIR=./data/dev-outbox PORT=8000 npm run dev:server
+
 # frontend
-cd client && npm run dev            # http://localhost:5175
+npm run dev:client                     # http://localhost:5173 (Vite picks the next free port)
 ```
 
-Open `http://localhost:5175/customer/<workspace-slug>/login` (the seeded
-workspaces use `acme` and `globex`; `npm run seed` prints the slugs). Registering a
-new email creates a portal account in that workspace; registering an email that
-already exists as a staff-managed customer claims that record and its ticket
-history.
+Open `http://localhost:5173/customer/<workspace-slug>/login` (seeded workspaces use
+`acme-support`, `globex-helpdesk`). Registering a new email creates a portal account
+in that workspace; registering an email that already exists as a staff-managed
+customer claims that record and its ticket history. Then read the verification link
+from `data/dev-outbox/outbox.jsonl` and open it.
 
 Automated checks:
 
@@ -189,53 +338,75 @@ Automated checks:
 npm run typecheck && npm run lint
 npm run test --workspace client
 npm run build
-npm run verify:customer-portal       # real HTTP against an in-memory Mongo
+npm run verify:customer-portal          # Prompt 26 surface, verification-first
+npm run verify:customer-email-auth      # Prompt 27 account security
 ```
 
-`verify:customer-portal` boots the real Express app (port 4022), and asserts
-registration (success, duplicate, invalid, claim, injection), login (wrong password
-vs unknown email identical), token separation in both directions, tenant isolation,
-message/visibility rules (internal notes never reach a customer), archived-ticket
-behaviour, refresh rotation + reuse detection, logout revocation, blocked accounts,
-storage invariants (hashes only), audit actor type and staff regressions. It is the
-authoritative behavioural test for this feature.
+`verify:customer-portal` (port 4022) asserts identity/login/session/ticket/message
+behaviour, token separation, tenant isolation, refresh rotation, blocked accounts,
+storage invariants and staff regressions. Registration assertions now reflect the
+verification-first contract: unverified, no session, then verify → login.
+
+`verify:customer-email-auth` (port 4023, 63 checks) covers registration/delivery/
+token-storage invariants, the unverified login gate, verification (valid, invalid,
+malformed, expired, replayed, cross-workspace, concurrent), resend replacement and
+generic responses, forgot-password genericity and eligibility, reset success/old-
+password rejection/single use/concurrency/expiry/cross-workspace, full session and
+access-token revocation, unaffected other customers/staff, delivery-failure honesty,
+rate limiting and audit content.
 
 Frontend tests live next to the code:
 
-- `features/customer-portal/validation.test.ts` — form rules;
-- `services/customer-http-client.service.test.ts` — token isolation, single refresh
-  and retry, session end, no staff-refresh usage;
+- `features/customer-portal/validation.test.ts` — form rules incl. reset confirmation;
+- `services/customer-http-client.service.test.ts` — token isolation and refresh;
 - `app/guards/require-customer-auth.test.tsx` — loading/anonymous/error paths;
-- `pages/customer/customer-login.page.test.tsx` — form, validation, generic 401,
-  success, unknown portal;
-- `pages/customer/customer-ticket-detail.page.test.tsx` — thread rendering, replies,
-  empty reply, foreign/archived 404, failed send keeps the draft.
+- `pages/customer/customer-login.page.test.tsx` — generic 401, verification-required,
+  forgot link, success, unknown portal;
+- `pages/customer/customer-register.page.test.tsx` — verification-required screen,
+  honest delivery failure, single resend;
+- `pages/customer/customer-verify-email.page.test.tsx` — success, altered token,
+  rejected token;
+- `pages/customer/customer-forgot-password.page.test.tsx` — validation, generic
+  response, rate limit;
+- `pages/customer/customer-reset-password.page.test.tsx` — invalid link, password
+  rules, mismatch, success redirect, server rejection;
+- `pages/customer/customer-ticket-detail.page.test.tsx` — thread, replies, 404.
 
-## 8. External configuration still required
+## 11. Configuration
 
-- **Email verification is not implemented.** `emailVerified` stays `false` and the
-  profile page states that verification is unavailable. Enabling it needs a verified
-  sender (SMTP/SES credentials, a verified domain, bounce handling) plus a hashed,
-  single-use token collection and rate limiting. The existing `EmailAdapter` has not
-  been proven against a real provider in this project, so no "verification email
-  sent" UI is shown.
-- **Password reset is not implemented** for the same reason. Customers who lose
-  access must contact the workspace support team.
-- **`CUSTOMER_JWT_ACCESS_SECRET`** is optional. Without it the customer token secret
-  is derived from `JWT_ACCESS_SECRET` with a domain separator (`customer-portal:`),
-  which keeps tokens separated; set the variable in production if you want
-  independent rotation of the two secrets.
-- **Rate limiting** uses the existing in-memory store. Multi-instance deployments
-  need the shared store the production-readiness document already calls for.
-- **No Redis/BullMQ**, so no async email queue exists for either flow.
+| Variable | Purpose |
+| --- | --- |
+| `CLIENT_URL` | SPA origin; all email links are built from it (production must be `https`) |
+| `AUTH_VERIFY_EMAIL_TTL` | verification link lifetime (default `24h`) — shared with workspace auth |
+| `AUTH_PASSWORD_RESET_TTL` | reset link lifetime (default `1h`) — shared with workspace auth |
+| `CUSTOMER_AUTH_EMAIL_COOLDOWN_SECONDS` | per-account minimum between two account-service emails (default `60`, `0` disables) |
+| `CUSTOMER_JWT_ACCESS_SECRET` | optional independent portal signing key (derived from `JWT_ACCESS_SECRET` when unset) |
+| `DEV_EMAIL_OUTBOX_DIR` | development-only JSON-lines mail capture; ignored in production |
+| `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `SMTP_*` | shared provider configuration (see §7) |
 
-## 9. Known limitations
+## 12. Status
+
+| Capability | Status |
+| --- | --- |
+| Customer registration, verification, login gate, resend | **Implemented**; tested with the local `log` adapter (`verify:customer-email-auth`, 63/63) |
+| Customer forgot/reset password, session + access-token revocation | **Implemented**; tested with the local adapter |
+| Templates, link generation, ledger rows, failure honesty | **Implemented**; rendering/lifecycle asserted by the driver |
+| Real SMTP/SES delivery | **Not verified** — requires provider credentials, a verified sender domain and an inbox check |
+| Async email queue/worker | **Not implemented** (no Redis/BullMQ); customer account emails are single-attempt by design |
+
+## 13. Known limitations
 
 - Customer attachments are not supported (the message API has no upload path).
 - Customers cannot reopen, close or cancel their own requests; the team manages the
   lifecycle.
 - No customer notification email or in-app feed: replies are visible when the
-  customer revisits the request.
+  customer revisits the request. (Account-security emails are separate and do work.)
+- Password-change confirmation is best effort; a failure is recorded on the ledger
+  and does not affect the reset.
+- Email verification / reset links cannot be revoked by an admin through a UI;
+  issuing a new link supersedes the old one.
+- Rate limiting uses the in-memory store, so multi-instance deployments need a
+  shared store (see `docs/production-readiness.md`).
 - A staff-side customer search/impersonation of portal sessions does not exist; staff
   see customer-created tickets in the normal ticket list with the creator marked as a
   customer.

@@ -25,7 +25,7 @@ export interface CustomerProfileDto {
   readonly email: string;
   readonly phone: string | null;
   readonly status: 'active' | 'blocked';
-  /** Reported honestly: no customer email-verification flow exists yet. */
+  /** True once the customer consumed the emailed verification link. */
   readonly emailVerified: boolean;
   readonly lastLoginAt: string | null;
   readonly createdAt: string;
@@ -46,6 +46,19 @@ export interface CustomerAuthPayload {
 export interface CustomerProfilePayload {
   readonly customer: CustomerProfileDto;
   readonly workspace: PortalWorkspaceDto;
+}
+
+/**
+ * Registration result. Deliberately carries NO tokens: the account is not
+ * usable until the emailed verification link is consumed, so no session may be
+ * created here. `verificationEmailAccepted` reports the provider's acceptance
+ * of the email truthfully (the dev "log" provider accepts without mailing).
+ */
+export interface CustomerRegistrationPayload {
+  readonly customer: CustomerProfileDto;
+  readonly workspace: PortalWorkspaceDto;
+  readonly emailVerificationRequired: true;
+  readonly verificationEmailAccepted: boolean;
 }
 
 export interface CustomerTicketSummaryDto {

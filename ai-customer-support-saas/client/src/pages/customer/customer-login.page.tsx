@@ -1,5 +1,5 @@
 import { useEffect, type JSX } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { LifeBuoy } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '@/components/feedback/states';
 import { customerDashboardPath } from '@/app/routes/route-paths';
@@ -19,6 +19,7 @@ import { usePortalInfo } from '@/features/customer-portal/use-portal-info';
 export function CustomerLoginPage(): JSX.Element {
   const { workspaceSlug = '' } = useParams<{ workspaceSlug: string }>();
   const info = usePortalInfo(workspaceSlug);
+  const location = useLocation();
   const status = useCustomerSessionStore((state) => state.status);
   const sessionSlug = useCustomerSessionStore((state) => state.slug);
   const bootstrap = useCustomerSessionStore((state) => state.bootstrap);
@@ -75,7 +76,13 @@ export function CustomerLoginPage(): JSX.Element {
       title="Sign in"
       description={`View your support requests with ${info.workspace.name}.`}
     >
-      <CustomerLoginForm slug={workspaceSlug} workspaceName={info.workspace.name} />
+      <CustomerLoginForm
+        slug={workspaceSlug}
+        workspaceName={info.workspace.name}
+        {...(typeof (location.state as { notice?: unknown } | null)?.notice === 'string'
+          ? { notice: (location.state as { notice: string }).notice }
+          : {})}
+      />
     </CustomerAuthShell>
   );
 }

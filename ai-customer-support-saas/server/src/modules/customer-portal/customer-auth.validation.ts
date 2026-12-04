@@ -83,6 +83,56 @@ export interface CustomerLoginInput {
 }
 
 /**
+ * One-time token shape. Tokens are 32 random bytes hex-encoded (64 chars); a
+ * malformed value is rejected before it can reach a hash lookup. Normalised to
+ * lowercase because the stored hash comparison is case-sensitive.
+ */
+const oneTimeTokenSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-f0-9]{64}$/, 'Token must be 64 hex characters');
+
+/**
+ * Email-verification link payload. Only the token is accepted: the tenant comes
+ * from the URL slug and the account is resolved from the token itself, so a
+ * client can never choose which customer to verify.
+ */
+export const customerVerifyEmailSchema = z.object({ token: oneTimeTokenSchema }).strict();
+
+export interface CustomerVerifyEmailInput {
+  token: string;
+}
+
+/** Resend verification: generic by design (same body for unknown emails). */
+export const customerResendVerificationSchema = z.object({ email: emailSchema }).strict();
+
+export interface CustomerResendVerificationInput {
+  email: string;
+}
+
+/** Forgot password: generic by design (same body for unknown emails). */
+export const customerForgotPasswordSchema = z.object({ email: emailSchema }).strict();
+
+export interface CustomerForgotPasswordInput {
+  email: string;
+}
+
+/**
+ * Reset password: token + new password under the SAME policy as every other
+ * credential (`passwordSchema`). Confirmation is a client-side concern (the
+ * server has nothing to compare it with); it never becomes a stored field.
+ */
+export const customerResetPasswordSchema = z
+  .object({ token: oneTimeTokenSchema, password: passwordSchema })
+  .strict();
+
+export interface CustomerResetPasswordInput {
+  token: string;
+  password: string;
+}
+
+/**
  * Profile edit: name and phone only. Email is the identity anchor (and the
  * workspace-level uniqueness key) and is NOT editable without a verified
  * email-change flow, which does not exist yet.

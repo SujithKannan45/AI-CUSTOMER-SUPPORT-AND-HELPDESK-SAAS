@@ -170,6 +170,11 @@ async function main(): Promise<void> {
   process.env['RATE_LIMIT_MAX_REQUESTS'] = '10000';
   const port = 4022;
   process.env['PORT'] = String(port);
+  // Prompt 27: portal accounts must verify their email before signing in, so
+  // this driver reads the real links from the dev mail-capture provider and
+  // allows several links per account inside one run.
+  process.env['EMAIL_PROVIDER'] = 'log';
+  process.env['CUSTOMER_AUTH_EMAIL_COOLDOWN_SECONDS'] = '0';
 
   let httpServer: Server | undefined;
   const { startServer } = await import('../server/src/server.js');
@@ -190,6 +195,9 @@ async function main(): Promise<void> {
     '../server/src/modules/customer-portal/customer-session.model.js'
   );
   const { AuditLogModel } = await import('../server/src/modules/audit-logs/audit-log.model.js');
+  const { logEmailProvider } = await import(
+    '../server/src/modules/notifications/email/log-email.provider.js'
+  );
 
   const PASSWORD = 'Str0ngPass!42';
   const CUSTOMER_PASSWORD = 'PortalPass123';
@@ -245,6 +253,38 @@ async function main(): Promise<void> {
       http(method, api(path), { token, ...(body !== undefined ? { body } : {}) });
   }
 
+  /** Latest one-time token captured by the dev provider for an address. */
+  function latestPortalToken(email: string): string {
+    const messages = logEmailProvider.sentMessages();
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message !== undefined && message.to === email) {
+        const match = /token=([a-f0-9]{64})/.exec(message.text);
+        if (match?.[1] !== undefined) return match[1];
+      }
+    }
+    throw new Error(`No portal account email captured for ${email}`);
+  }
+
+  /** Completes the Prompt 27 verification step for a freshly registered account. */
+  async function verifyPortalEmail(portal: (path: string) => string, email: string): Promise<void> {
+    const verified = await http('POST', portal('/auth/verify-email'), {
+      body: { token: latestPortalToken(email) },
+    });
+    assert(verified.status === 200);
+  }
+
+  /** Signs in a verified portal account and returns its access token. */
+  async function portalLogin(portal: (path: string) => string, email: string): Promise<string> {
+    const login = await http('POST', portal('/auth/login'), {
+      body: { email, password: CUSTOMER_PASSWORD },
+    });
+    assert(login.status === 200);
+    const token = (dataOf(login)['tokens'] as { accessToken?: string } | undefined)?.accessToken;
+    assert(typeof token === 'string');
+    return token;
+  }
+
   try {
     // ── Actors & tenants ──────────────────────────────────────────────────
     const ownerToken = await newUser('Ada Acme', 'ada26@acme.example');
@@ -277,15 +317,20 @@ async function main(): Promise<void> {
       body: { name: 'Rosa Customer', email: EMAIL_A, password: CUSTOMER_PASSWORD },
     });
     const rosa = customerOf(registered);
-    const rosaToken = (
-      dataOf(registered)['tokens'] as { accessToken?: string } | undefined
-    )?.accessToken;
     record(
-      'register: new customer account created + signed in (201)',
+      'register: new customer account created unverified, no session (201)',
       registered.status === 201 &&
-        typeof rosaToken === 'string' &&
         rosa.email === EMAIL_A &&
-        rosa.status === 'active',
+        rosa.status === 'active' &&
+        rosa.emailVerified === false &&
+        dataOf(registered)['emailVerificationRequired'] === true &&
+        dataOf(registered)['verificationEmailAccepted'] === true,
+    );
+    record(
+      'register: no access token or refresh cookie is issued before verification',
+      dataOf(registered)['tokens'] === undefined &&
+        cookieValue(registered.setCookies, REFRESH_COOKIE) === undefined &&
+        !registered.text.includes('accessToken'),
     );
     record(
       'register: response never contains a password hash, refresh token or session id',
@@ -294,18 +339,28 @@ async function main(): Promise<void> {
         !registered.text.includes('tokenHash'),
     );
 
-    const cookie = cookieValue(registered.setCookies, REFRESH_COOKIE);
-    const rawCookie = cookieLine(registered.setCookies, REFRESH_COOKIE);
+    await verifyPortalEmail(acmePortal, EMAIL_A);
+    const rosaToken = await portalLogin(acmePortal, EMAIL_A);
     record(
-      'register: refresh token is an HttpOnly, portal-path-scoped cookie',
+      'verification: the emailed link verifies the account and sign-in works',
+      typeof rosaToken === 'string',
+    );
+
+    const rosaLogin = await http('POST', acmePortal('/auth/login'), {
+      body: { email: EMAIL_A, password: CUSTOMER_PASSWORD },
+    });
+    const cookie = cookieValue(rosaLogin.setCookies, REFRESH_COOKIE);
+    const rawCookie = cookieLine(rosaLogin.setCookies, REFRESH_COOKIE);
+    record(
+      'login: refresh token is an HttpOnly, portal-path-scoped cookie',
       typeof cookie === 'string' &&
         rawCookie.toLowerCase().includes('httponly') &&
         rawCookie.toLowerCase().includes('path=/api/v1/customer-portal') &&
         rawCookie.toLowerCase().includes('samesite=lax'),
     );
     record(
-      'register: refresh token is NOT returned in the JSON body',
-      !registered.text.includes(cookie ?? '__missing__'),
+      'login: refresh token is NOT returned in the JSON body',
+      !rosaLogin.text.includes(cookie ?? '__missing__'),
     );
 
     const duplicate = await http('POST', acmePortal('/auth/register'), {
@@ -353,9 +408,6 @@ async function main(): Promise<void> {
       body: { name: 'Ivan Claimed', email: claimEmail, password: CUSTOMER_PASSWORD },
     });
     const ivan = customerOf(claimed);
-    const ivanToken = (
-      dataOf(claimed)['tokens'] as { accessToken?: string } | undefined
-    )?.accessToken;
     record(
       'register: staff-managed record is claimed (same customer id, 201)',
       claimed.status === 201 && ivan.id === staffCreatedCustomer._id.toHexString(),
@@ -365,8 +417,14 @@ async function main(): Promise<void> {
       ivan.name === 'Ivan Pre-created',
     );
     record(
-      'register: claimed account receives a working session (201)',
-      claimed.status === 201 && typeof ivanToken === 'string',
+      'register: claimed record starts unverified and gets no session',
+      claimed.status === 201 && ivan.emailVerified === false && dataOf(claimed)['tokens'] === undefined,
+    );
+    await verifyPortalEmail(acmePortal, claimEmail);
+    const ivanToken = await portalLogin(acmePortal, claimEmail);
+    record(
+      'register: the claimed account verifies and signs in to its existing history',
+      typeof ivanToken === 'string',
     );
     const ivanTickets = await http('GET', acmePortal('/tickets'), { token: ivanToken });
     record(
@@ -515,10 +573,10 @@ async function main(): Promise<void> {
     const registeredB = await http('POST', acmePortal('/auth/register'), {
       body: { name: 'Sam Other', email: EMAIL_B, password: CUSTOMER_PASSWORD },
     });
-    const samToken = (
-      dataOf(registeredB)['tokens'] as { accessToken?: string } | undefined
-    )?.accessToken;
-    const samApi = bearer(samToken ?? '');
+    assert(registeredB.status === 201);
+    await verifyPortalEmail(acmePortal, EMAIL_B);
+    const samToken = await portalLogin(acmePortal, EMAIL_B);
+    const samApi = bearer(samToken);
     record(
       'isolation: customer B cannot open customer A’s ticket (404)',
       (await samApi('GET', `/customer-portal/acme-portal-26/tickets/${ticket.id}`)).status === 404,
@@ -708,7 +766,12 @@ async function main(): Promise<void> {
       body: { name: 'Nina Refresh', email: REFRESH_EMAIL, password: CUSTOMER_PASSWORD },
     });
     assert(ninaReg.status === 201);
-    const firstCookie = cookieValue(ninaReg.setCookies, REFRESH_COOKIE);
+    await verifyPortalEmail(acmePortal, REFRESH_EMAIL);
+    const ninaLogin = await http('POST', acmePortal('/auth/login'), {
+      body: { email: REFRESH_EMAIL, password: CUSTOMER_PASSWORD },
+    });
+    assert(ninaLogin.status === 200);
+    const firstCookie = cookieValue(ninaLogin.setCookies, REFRESH_COOKIE);
     assert(typeof firstCookie === 'string');
     const cookieOne = `${REFRESH_COOKIE}=${firstCookie}`;
 
@@ -838,9 +901,11 @@ async function main(): Promise<void> {
       console.log('FAILED:', failed.map((check) => check.name).join(' | '));
     }
 
+    // Close keep-alive sockets explicitly so the driver always terminates.
+    httpServer?.closeAllConnections?.();
     httpServer?.close();
     await memoryServer.stop();
-    process.exitCode = failed.length === 0 ? 0 : 1;
+    process.exit(failed.length === 0 ? 0 : 1);
   }
 }
 

@@ -15,6 +15,15 @@ import {
 
 const NAME_MAX = 120;
 
+export interface CustomerEmailFieldErrors {
+  email?: string;
+}
+
+export interface CustomerResetPasswordFieldErrors {
+  password?: string;
+  confirmPassword?: string;
+}
+
 export interface CustomerLoginFieldErrors {
   email?: string;
   password?: string;
@@ -64,6 +73,36 @@ export function validateCustomerRegister(input: {
   // Same policy as workspace accounts (8+, letter + digit).
   const passwordError = validateNewPassword(input.password);
   if (passwordError !== undefined) errors.password = passwordError;
+
+  return errors;
+}
+
+/** Shared by the resend-verification and forgot-password forms. */
+export function validateCustomerEmail(input: { email: string }): CustomerEmailFieldErrors {
+  const errors: CustomerEmailFieldErrors = {};
+  const emailError = validateEmail(input.email);
+  if (emailError !== undefined) errors.email = emailError;
+  return errors;
+}
+
+/**
+ * Reset form. Mirrors `passwordSchema` and the confirmation rule the workspace
+ * reset page uses; the server receives only the password (the token is the
+ * proof of ownership).
+ */
+export function validateCustomerResetPassword(input: {
+  password: string;
+  confirmPassword: string;
+}): CustomerResetPasswordFieldErrors {
+  const errors: CustomerResetPasswordFieldErrors = {};
+  const passwordError = validateNewPassword(input.password);
+  if (passwordError !== undefined) errors.password = passwordError;
+
+  if (input.confirmPassword.length === 0) {
+    errors.confirmPassword = 'Confirm your new password.';
+  } else if (input.confirmPassword !== input.password) {
+    errors.confirmPassword = 'Passwords do not match.';
+  }
 
   return errors;
 }

@@ -186,11 +186,16 @@ export function CustomerProfilePage(): JSX.Element {
             </CardBody>
           </Card>
 
-          <p className="flex items-start gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-3 text-xs leading-5 text-muted">
+          <div className="flex items-start gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-3 text-xs leading-5 text-muted">
             <ShieldCheck aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-            Email verification and password reset are not available in the customer portal yet. Ask the
-            support team for help with account access.
-          </p>
+            <div>
+              <p className="font-medium text-foreground">Email verified</p>
+              <p>
+                Your address was confirmed when you activated this portal account. It is also where
+                password-reset links are sent.
+              </p>
+            </div>
+          </div>
         </aside>
       </div>
     </PageTransition>

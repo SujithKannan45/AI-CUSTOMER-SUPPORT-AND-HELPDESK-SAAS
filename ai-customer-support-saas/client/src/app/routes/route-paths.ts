@@ -26,6 +26,11 @@ export const ROUTES = {
    */
   customerLogin: '/customer/:workspaceSlug/login',
   customerRegister: '/customer/:workspaceSlug/register',
+  /** Destination of the verification email (Prompt 27). */
+  customerVerifyEmail: '/customer/:workspaceSlug/verify-email',
+  customerForgotPassword: '/customer/:workspaceSlug/forgot-password',
+  /** Destination of the password-reset email. */
+  customerResetPassword: '/customer/:workspaceSlug/reset-password',
   customerDashboard: '/customer/:workspaceSlug/dashboard',
   customerTickets: '/customer/:workspaceSlug/tickets',
   customerTicketDetail: '/customer/:workspaceSlug/tickets/:ticketId',
@@ -56,6 +61,18 @@ export function customerLoginPath(workspaceSlug: string): string {
 
 export function customerRegisterPath(workspaceSlug: string): string {
   return `${portalBase(workspaceSlug)}/register`;
+}
+
+export function customerVerifyEmailPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/verify-email`;
+}
+
+export function customerForgotPasswordPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/forgot-password`;
+}
+
+export function customerResetPasswordPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/reset-password`;
 }
 
 export function customerDashboardPath(workspaceSlug: string): string {

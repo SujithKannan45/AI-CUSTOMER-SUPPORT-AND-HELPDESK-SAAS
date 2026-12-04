@@ -5,12 +5,12 @@ agents, customers, tickets, real-time conversations, a knowledge base, and an AI
 agent that answers from the workspace's own documents — with human handoff when
 the evidence is insufficient.
 
-The implementation roadmap (26 stages: foundation → auth/tenancy → RBAC →
+The implementation roadmap (27 stages: foundation → auth/tenancy → RBAC →
 customers → tickets → conversations → real-time → knowledge base → documents →
 RAG → agent → escalations → notifications/email → search → analytics → the
 frontend design system and screens → the customer portal and customer
-authentication) is complete. This README describes the final
-state; operations and deployment live in
+authentication → customer email verification and password recovery) is complete.
+This README describes the final state; operations and deployment live in
 [`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Tech stack
@@ -50,6 +50,10 @@ project's established convention.
   humans (manual + AI-triggered rules).
 - **Notifications & email** — in-app notification inbox and preferences, email
   delivery rows with retries, dev `log` outbox and SMTP/SES adapters.
+- **Customer portal** — a second, independent identity (own JWT audience, cookie and
+  routes): registration with email verification, sign-in gated on verification,
+  password recovery that revokes every customer session, and a portal showing only
+  the customer's own requests and public replies.
 - **Analytics** — workspace-scoped overview, ticket trends, resolution/first-reply
   durations, AI outcomes and a bounded CSV export (owner/admin).
 - **Frontend** — dashboard, customers, tickets, real-time inbox, knowledge base
@@ -121,6 +125,8 @@ Health endpoints: `GET /health` (liveness) and `GET /health/ready` (readiness,
 | `npm run db:indexes` | Idempotent index provisioning (required in production, where `autoIndex` is off) |
 | `npm run verify:health` | Liveness/readiness/error-contract checks against the real app |
 | `npm run verify:<module>` | Integration driver per module (auth, rbac, customers, tickets, conversations, kb, files, rag, agent, escalations, notifications, search, analytics, seed, models, workspaces) |
+| `npm run verify:customer-portal` | Customer portal identity/authorization driver (verification-first flow) |
+| `npm run verify:customer-email-auth` | Customer email verification, login gate, password recovery, session revocation and email-honesty driver |
 | `npm run verify:seed` | Runs the seed against an isolated in-memory database |
 
 Each `verify:*` driver boots the real Express app against an ephemeral
@@ -129,11 +135,16 @@ failure. No production database or external credential is used.
 
 ## Frontend routes
 
-`/login`, `/reset-password`, `/workspaces/select`, `/dashboard`, `/customers`,
-`/customers/:id`, `/tickets`, `/tickets/:id`, `/inbox`, `/knowledge-base`, `/ai`.
+Staff: `/login`, `/reset-password`, `/workspaces/select`, `/dashboard`,
+`/customers`, `/customers/:id`, `/tickets`, `/tickets/:id`, `/inbox`,
+`/knowledge-base`, `/ai`.
 
-Settings, a standalone analytics page, an escalations page and a customer portal
-are **not** implemented; those capabilities exist as authenticated API surfaces.
+Customer portal (slug-addressed, no staff navigation):
+`/customer/:workspaceSlug/login`, `/register`, `/verify-email`, `/forgot-password`,
+`/reset-password`, `/dashboard`, `/tickets`, `/tickets/:ticketId`, `/profile`.
+
+Settings, a standalone analytics page and an escalations page are **not**
+implemented; those capabilities exist as authenticated API surfaces.
 
 ## Security posture
 
@@ -158,9 +169,11 @@ are **not** implemented; those capabilities exist as authenticated API surfaces.
   store.
 - No Redis/BullMQ queue or worker: document processing is in-process, email
   retries require an externally scheduled `sweepEmailDeliveries()`.
-- Customer email verification and password reset are not implemented: no email
-  delivery has been verified against a real provider, so the portal documents the
-  limitation instead of pretending an email was sent.
+- Customer email verification and password recovery are implemented and tested
+  against the development `log` mail adapter (see
+  [`docs/customer-portal.md`](docs/customer-portal.md)). Real SMTP/SES delivery is
+  **not verified** — no provider credentials or verified sender were available — so
+  no behaviour depends on a real inbox.
 - Docker images have not been built in this environment (Docker unavailable).
 - Multi-collection operations are not transactional (standalone MongoDB
   development topology).
@@ -171,7 +184,8 @@ are **not** implemented; those capabilities exist as authenticated API surfaces.
 - [`docs/data-model.md`](docs/data-model.md) — collections, fields and indexes.
 - [`docs/frontend.md`](docs/frontend.md) — design system, routing, motion, screens.
 - [`docs/customer-portal.md`](docs/customer-portal.md) — customer identity, portal
-  API, tokens/cookies, authorization boundaries and limitations.
+  API, tokens/cookies, email verification and password recovery, delivery status,
+  authorization boundaries and limitations.
 - [`docs/production-readiness.md`](docs/production-readiness.md) — environment
   variables, database/index operations, storage/email/AI configuration, AWS
   architecture, monitoring, backups and the readiness checklist.

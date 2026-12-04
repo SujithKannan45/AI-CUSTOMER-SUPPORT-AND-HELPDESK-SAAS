@@ -6,12 +6,17 @@ import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { fieldDescribedBy } from '@/components/ui/field-ids';
 import { Input } from '@/components/ui/input';
-import { customerRegisterPath, customerDashboardPath } from '@/app/routes/route-paths';
+import {
+  customerDashboardPath,
+  customerForgotPasswordPath,
+  customerRegisterPath,
+} from '@/app/routes/route-paths';
 import { PasswordInput } from '@/features/auth/components/password-input';
 import { HttpApiError } from '@/services/http-client.service';
 import { customerAuthService } from '../customer-auth.service';
 import { useCustomerSessionStore } from '../customer-session.store';
 import { validateCustomerLogin, hasFieldErrors, type CustomerLoginFieldErrors } from '../validation';
+import { ResendVerification } from './resend-verification';
 
 const EMAIL_ID = 'customer-login-email';
 const PASSWORD_ID = 'customer-login-password';
@@ -36,21 +41,32 @@ function describeLoginError(error: unknown): string {
   return 'We could not sign you in. Check your connection and try again.';
 }
 
+/** `EMAIL_VERIFICATION_REQUIRED` from the API: correct credentials, unverified address. */
+function isVerificationRequired(error: unknown): boolean {
+  return (
+    error instanceof HttpApiError &&
+    error.status === 403 &&
+    error.code === 'EMAIL_VERIFICATION_REQUIRED'
+  );
+}
+
 export interface CustomerLoginFormProps {
   readonly slug: string;
   readonly workspaceName: string;
+  /** One-line status carried across a redirect (e.g. after a password reset). */
+  readonly notice?: string;
 }
 
 /**
  * Customer sign-in form.
  *
  * The server is the credential authority: this form validates shape only and
- * renders status-derived copy. A 401 is a single generic message (the API
- * already refuses to say whether the email exists). Password reset is
- * intentionally absent — the project has no verified customer email channel,
- * so offering a "reset link" here would be a fake flow.
+ * renders status-derived copy. Three outcomes matter:
+ * - `401` → one generic message (the API never says whether the email exists);
+ * - `403 EMAIL_VERIFICATION_REQUIRED` → no session was created; offer a resend;
+ * - `200` → start the customer session and open the dashboard.
  */
-export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProps): JSX.Element {
+export function CustomerLoginForm({ slug, workspaceName, notice }: CustomerLoginFormProps): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const startSession = useCustomerSessionStore((state) => state.startSession);
@@ -59,6 +75,7 @@ export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProp
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<CustomerLoginFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(): Promise<void> {
@@ -81,8 +98,14 @@ export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProp
       const destination = safeRedirect(location.state, slug) ?? customerDashboardPath(slug);
       void navigate(destination, { replace: true });
     } catch (error) {
-      setFormError(describeLoginError(error));
-      setPassword('');
+      if (isVerificationRequired(error)) {
+        setVerificationEmail(email.trim());
+        setFormError(null);
+        setPassword('');
+      } else {
+        setFormError(describeLoginError(error));
+        setPassword('');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -90,10 +113,22 @@ export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProp
 
   return (
     <>
+      {notice !== undefined ? <Alert tone="success">{notice}</Alert> : null}
+
+      {verificationEmail !== null ? (
+        <div className="mt-4 space-y-3">
+          <Alert tone="warning" title="Verify your email before signing in">
+            Sign-in is available after you confirm {verificationEmail}. Request a new link if yours
+            expired or never arrived.
+          </Alert>
+          <ResendVerification slug={slug} email={verificationEmail} disabled={isSubmitting} />
+        </div>
+      ) : null}
+
       <form
         noValidate
         aria-busy={isSubmitting}
-        className="space-y-4"
+        className={verificationEmail !== null ? 'mt-4 space-y-4' : 'space-y-4'}
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
           void handleSubmit();
@@ -137,6 +172,15 @@ export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProp
           />
         </Field>
 
+        <div className="flex justify-end">
+          <Link
+            to={customerForgotPasswordPath(slug)}
+            className="rounded text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
         <Button
           type="submit"
           className="w-full"
@@ -155,11 +199,6 @@ export function CustomerLoginForm({ slug, workspaceName }: CustomerLoginFormProp
         >
           Create an account
         </Link>
-      </p>
-
-      <p className="mt-3 text-center text-xs leading-5 text-muted">
-        Password resets are not available in the customer portal yet. If you are locked out, contact
-        the support team directly.
       </p>
     </>
   );

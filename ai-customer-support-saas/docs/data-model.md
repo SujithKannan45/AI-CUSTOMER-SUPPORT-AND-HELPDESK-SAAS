@@ -29,6 +29,7 @@ management in `server/src/database/database.ts`.
 | `refresh_tokens`   | `modules/auth`                                | No (per user) | Revocation  | One row per active session; SHA-256 **hash only**, rotation chain via `familyId` |
 | `auth_tokens`      | `modules/auth`                                | No (per email) | Consumed/expiry | One-time verify-email / password-reset tokens, hashed at rest |
 | `customer_sessions` | `modules/customer-portal`                    | No (per customer) | Revocation  | Customer-portal refresh sessions (Prompt 26); SHA-256 **hash only**, `familyId` rotation chain, `revokedAt`/`revokedReason`; separate from `refresh_tokens` so the two identities never share a store |
+| `customer_auth_tokens` | `modules/customer-portal`                | Yes (`workspaceId`) | Consumed/expiry | One-time customer email-verification / password-reset tokens (Prompt 27); SHA-256 **hash only**, one row per `(workspaceId, customerId, purpose)` so a new link replaces the old, `consumedAt`/`revokedAt` + explicit `expiresAt` (TTL index is housekeeping only) |
 
 ## Authentication collections (added in the auth phase)
 
@@ -208,7 +209,10 @@ All tenant-owned indexes lead with `workspaceId` (shared-pool tenancy).
 | customer_sessions  | `{ tokenHash: 1 }` unique (field `select: false`)  | Customer refresh-endpoint lookup by hash — raw tokens are never stored |
 | customer_sessions  | `{ familyId: 1 }`                                  | Customer rotation chains + family-wide revocation on reuse |
 | customer_sessions  | `{ customerId: 1, expiresAt: -1 }`                 | Per-customer active sessions; TTL cleanup shape |
-| customer_sessions  | `{ workspaceId: 1, customerId: 1 }`                | Tenant-scoped session revocation (blocked customer, workspace suspension) |
+| customer_sessions  | `{ workspaceId: 1, customerId: 1 }`                 | Tenant-scoped session revocation (blocked customer, workspace suspension) |
+| customer_auth_tokens | `{ workspaceId: 1, customerId: 1, purpose: 1 }` unique | One live verification/reset link per account; a new request replaces the previous one |
+| customer_auth_tokens | `{ workspaceId: 1, purpose: 1, tokenHash: 1 }`    | The only token lookup: workspace-scoped hash consumption (raw tokens never stored) |
+| customer_auth_tokens | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 0`)  | Housekeeping only — every consuming query still validates `expiresAt > now` |
 
 Deliberately **not** added: a text index on customer name/email (future
 Atlas Search), an index on `workspaces.ownerId` (membership is the access

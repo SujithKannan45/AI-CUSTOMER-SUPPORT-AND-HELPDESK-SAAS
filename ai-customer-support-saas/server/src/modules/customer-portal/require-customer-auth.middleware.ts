@@ -111,10 +111,15 @@ export function requireCustomerAuth(): RequestHandler {
     if (
       customer === null ||
       customer.status !== 'active' ||
-      !customer.workspaceId.equals(portal.workspace._id)
+      !customer.emailVerified ||
+      !customer.workspaceId.equals(portal.workspace._id) ||
+      // Credential generation: a password reset bumps `credentialVersion`, so
+      // every access token issued before it is rejected immediately.
+      customer.credentialVersion !== payload.cv
     ) {
-      // Foreign-tenant tokens and unknown/blocked customers share one opaque
-      // response: the portal URL proves nothing about the token's tenant.
+      // Foreign-tenant tokens, unverified/blocked customers and stale credential
+      // generations share one opaque response: the portal URL proves nothing
+      // about the token's tenant.
       next(AppError.unauthorized());
       return;
     }

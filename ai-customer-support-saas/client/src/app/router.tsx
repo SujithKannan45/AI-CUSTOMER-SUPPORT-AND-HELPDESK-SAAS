@@ -61,6 +61,22 @@ const CustomerTicketDetailPage = lazy(() =>
 const CustomerProfilePage = lazy(() =>
   import('@/pages/customer/customer-profile.page').then((module) => ({ default: module.CustomerProfilePage })),
 );
+/** Prompt 27: account-security destinations (all public, email-link driven). */
+const CustomerVerifyEmailPage = lazy(() =>
+  import('@/pages/customer/customer-verify-email.page').then((module) => ({
+    default: module.CustomerVerifyEmailPage,
+  })),
+);
+const CustomerForgotPasswordPage = lazy(() =>
+  import('@/pages/customer/customer-forgot-password.page').then((module) => ({
+    default: module.CustomerForgotPasswordPage,
+  })),
+);
+const CustomerResetPasswordPage = lazy(() =>
+  import('@/pages/customer/customer-reset-password.page').then((module) => ({
+    default: module.CustomerResetPasswordPage,
+  })),
+);
 
 /**
  * Route map.
@@ -90,6 +106,14 @@ const router = createBrowserRouter([
    */
   { path: ROUTES.customerLogin, element: <CustomerLoginPage /> },
   { path: ROUTES.customerRegister, element: <CustomerRegisterPage /> },
+  /*
+   * Account security (Prompt 27). These are public by necessity: the customer
+   * arrives from an email and has no session yet. The token in the URL is the
+   * only credential and is consumed exactly once server-side.
+   */
+  { path: ROUTES.customerVerifyEmail, element: <CustomerVerifyEmailPage /> },
+  { path: ROUTES.customerForgotPassword, element: <CustomerForgotPasswordPage /> },
+  { path: ROUTES.customerResetPassword, element: <CustomerResetPasswordPage /> },
   {
     path: '/customer/:workspaceSlug',
     element: (

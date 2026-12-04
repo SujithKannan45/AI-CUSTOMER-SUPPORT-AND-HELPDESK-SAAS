@@ -20,7 +20,7 @@ export interface CustomerProfile {
   readonly email: string;
   readonly phone: string | null;
   readonly status: 'active' | 'blocked';
-  /** Always false today: no customer email-verification flow exists yet. */
+  /** True once the emailed verification link has been consumed. */
   readonly emailVerified: boolean;
   readonly lastLoginAt: string | null;
   readonly createdAt: string;
@@ -36,6 +36,25 @@ export interface CustomerAuthPayload {
   readonly customer: CustomerProfile;
   readonly workspace: PortalWorkspace;
   readonly tokens: CustomerTokens;
+}
+
+/**
+ * Registration result: no tokens, because an unverified account cannot hold a
+ * session. `verificationEmailAccepted` reports provider acceptance truthfully
+ * (the development "log" provider accepts without mailing).
+ */
+export interface CustomerRegistrationPayload {
+  readonly customer: CustomerProfile;
+  readonly workspace: PortalWorkspace;
+  readonly emailVerificationRequired: true;
+  readonly verificationEmailAccepted: boolean;
+}
+
+/** Generic acknowledgement for the two mail-triggering recovery endpoints. */
+export interface CustomerRequestAck {
+  readonly requested: true;
+  /** Server-owned wording; never asserts that an account exists. */
+  readonly message: string;
 }
 
 export interface CustomerProfilePayload {

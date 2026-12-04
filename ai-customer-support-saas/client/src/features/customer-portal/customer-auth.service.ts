@@ -8,6 +8,8 @@ import type {
   CustomerLoginInput,
   CustomerProfilePayload,
   CustomerRegisterInput,
+  CustomerRegistrationPayload,
+  CustomerRequestAck,
   PortalInfoPayload,
   PortalWorkspace,
 } from './types';
@@ -31,12 +33,58 @@ export const customerAuthService = {
     });
   },
 
-  /** POST …/auth/register — creates or claims the account AND starts a session. */
-  register(slug: string, input: CustomerRegisterInput): Promise<CustomerAuthPayload> {
+  /**
+   * POST …/auth/register — creates/claims an UNVERIFIED account and sends the
+   * verification link. Deliberately returns no tokens: no session exists until
+   * the emailed link is consumed.
+   */
+  register(slug: string, input: CustomerRegisterInput): Promise<CustomerRegistrationPayload> {
     setCustomerPortalSlug(slug);
-    return customerHttpClient.post<CustomerAuthPayload>(portalPath(slug, '/auth/register'), input, {
-      skipAuthRefresh: true,
-    });
+    return customerHttpClient.post<CustomerRegistrationPayload>(
+      portalPath(slug, '/auth/register'),
+      input,
+      { skipAuthRefresh: true },
+    );
+  },
+
+  /** POST …/auth/verify-email — consumes the one-time link token. */
+  verifyEmail(slug: string, token: string): Promise<CustomerProfilePayload> {
+    setCustomerPortalSlug(slug);
+    return customerHttpClient.post<CustomerProfilePayload>(
+      portalPath(slug, '/auth/verify-email'),
+      { token },
+      { skipAuthRefresh: true },
+    );
+  },
+
+  /** POST …/auth/resend-verification — generic, rate-limited acknowledgement. */
+  resendVerification(slug: string, email: string): Promise<CustomerRequestAck> {
+    setCustomerPortalSlug(slug);
+    return customerHttpClient.post<CustomerRequestAck>(
+      portalPath(slug, '/auth/resend-verification'),
+      { email },
+      { skipAuthRefresh: true },
+    );
+  },
+
+  /** POST …/auth/forgot-password — generic, rate-limited acknowledgement. */
+  forgotPassword(slug: string, email: string): Promise<CustomerRequestAck> {
+    setCustomerPortalSlug(slug);
+    return customerHttpClient.post<CustomerRequestAck>(
+      portalPath(slug, '/auth/forgot-password'),
+      { email },
+      { skipAuthRefresh: true },
+    );
+  },
+
+  /** POST …/auth/reset-password — consumes the link and revokes every session. */
+  resetPassword(slug: string, token: string, password: string): Promise<{ reset: boolean }> {
+    setCustomerPortalSlug(slug);
+    return customerHttpClient.post<{ reset: boolean }>(
+      portalPath(slug, '/auth/reset-password'),
+      { token, password },
+      { skipAuthRefresh: true },
+    );
   },
 
   /** POST …/auth/login — credentials → profile + access token (cookie set). */

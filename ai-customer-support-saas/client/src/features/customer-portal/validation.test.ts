@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   hasFieldErrors,
+  validateCustomerEmail,
   validateCustomerLogin,
   validateCustomerMessage,
   validateCustomerProfile,
   validateCustomerRegister,
+  validateCustomerResetPassword,
   validateNewRequest,
 } from './validation';
 import { CUSTOMER_MESSAGE_MAX_LENGTH, CUSTOMER_TICKET_SUBJECT_MAX } from './types';
@@ -89,6 +91,33 @@ describe('customer portal validation', () => {
     it('enforces the length cap', () => {
       expect(validateCustomerMessage('x'.repeat(CUSTOMER_MESSAGE_MAX_LENGTH + 1))).toBeDefined();
       expect(validateCustomerMessage('Thanks!')).toBeUndefined();
+    });
+  });
+
+  describe('account security', () => {
+    it('requires a valid email for resend/forgot requests', () => {
+      expect(validateCustomerEmail({ email: '' }).email).toBe('Enter your email address.');
+      expect(validateCustomerEmail({ email: 'nope' }).email).toBe('Enter a valid email address.');
+      expect(validateCustomerEmail({ email: 'ivan@example.com' })).toEqual({});
+    });
+
+    it('applies the shared password policy to a reset', () => {
+      expect(validateCustomerResetPassword({ password: 'short', confirmPassword: 'short' })).toEqual({
+        password: 'Use at least 8 characters.',
+      });
+      expect(
+        validateCustomerResetPassword({ password: 'PortalPass123', confirmPassword: 'PortalPass123' }),
+      ).toEqual({});
+    });
+
+    it('requires the confirmation to match', () => {
+      expect(
+        validateCustomerResetPassword({ password: 'PortalPass123', confirmPassword: '' }).confirmPassword,
+      ).toBe('Confirm your new password.');
+      expect(
+        validateCustomerResetPassword({ password: 'PortalPass123', confirmPassword: 'Different123' })
+          .confirmPassword,
+      ).toBe('Passwords do not match.');
     });
   });
 });

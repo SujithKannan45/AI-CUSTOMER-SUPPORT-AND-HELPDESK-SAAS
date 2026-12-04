@@ -37,6 +37,30 @@ export const NOTIFICATION_TYPES = [
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
+/**
+ * Customer account-security email templates (Prompt 27).
+ *
+ * They share the ONE delivery ledger and provider adapter with notification
+ * mail (there is deliberately no second email system), but they are NOT
+ * notification types: nothing is written to an in-app inbox, and their body
+ * (which carries a one-time link) is rendered at send time and never stored on
+ * the ledger.
+ */
+export const CUSTOMER_AUTH_EMAIL_TYPES = [
+  'customer.auth.verify_email',
+  'customer.auth.password_reset',
+  'customer.auth.password_changed',
+] as const;
+export type CustomerAuthEmailType = (typeof CUSTOMER_AUTH_EMAIL_TYPES)[number];
+
+/** Every template key the email delivery ledger can hold. */
+export type EmailTemplateKey = NotificationType | CustomerAuthEmailType;
+
+/** Narrows a ledger template key to the notification vocabulary. */
+export function isNotificationType(value: string): value is NotificationType {
+  return (NOTIFICATION_TYPES as readonly string[]).includes(value);
+}
+
 /** The entity a notification points at (the frontend resolves its own route). */
 export const NOTIFICATION_ENTITY_TYPES = ['ticket', 'conversation', 'escalation'] as const;
 export type NotificationEntityType = (typeof NOTIFICATION_ENTITY_TYPES)[number];
@@ -153,12 +177,14 @@ export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
  * docs/architecture.md), never from a hidden timer.
  */
 export interface EmailDeliveryDocument extends TenantScopedDocument {
+  /** USER = staff notification mail; CUSTOMER = portal account-security mail. */
+  recipientType: 'USER' | 'CUSTOMER';
   recipientId: Types.ObjectId;
   /** In-app notification this email mirrors (null when in-app was muted). */
   notificationId: Types.ObjectId | null;
   /** Recipient address SNAPSHOT (never re-resolved at retry time). */
   to: string;
-  templateKey: NotificationType;
+  templateKey: EmailTemplateKey;
   /** Content-safe headline reused for (re)rendering — same law as the inbox row. */
   title: string;
   /** Content-safe one-liner reused for (re)rendering. */

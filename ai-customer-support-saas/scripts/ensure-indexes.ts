@@ -90,6 +90,9 @@ async function main(): Promise<void> {
   const { CustomerSessionModel } = await import(
     '../server/src/modules/customer-portal/customer-session.model.js'
   );
+  const { CustomerAuthTokenModel } = await import(
+    '../server/src/modules/customer-portal/customer-auth-token.model.js'
+  );
 
   const models = [
     UserModel,
@@ -112,6 +115,7 @@ async function main(): Promise<void> {
     RefreshTokenModel,
     AuthTokenModel,
     CustomerSessionModel,
+    CustomerAuthTokenModel,
   ] as const;
 
   console.log(`Ensuring indexes on ${describeTarget(env.MONGODB_URI)}`);

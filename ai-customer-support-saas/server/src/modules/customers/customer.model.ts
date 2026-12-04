@@ -93,11 +93,25 @@ const customerSchema = new Schema<CustomerDocument, CustomerTypeModel, CustomerI
       type: String,
       select: false,
     },
-    /** See customer.types.ts: no verification flow exists yet — reported as false. */
+    /**
+     * Proven email ownership (Prompt 27). New and claimed portal accounts start
+     * unverified; login is refused until the emailed link is consumed.
+     */
     emailVerified: {
       type: Boolean,
       default: false,
       required: true,
+    },
+    /**
+     * Bumped when the customer credential changes (password reset) and embedded
+     * in every portal access token, so outstanding access tokens are rejected
+     * immediately after a reset.
+     */
+    credentialVersion: {
+      type: Number,
+      default: 0,
+      required: true,
+      min: 0,
     },
     lastLoginAt: {
       type: Date,

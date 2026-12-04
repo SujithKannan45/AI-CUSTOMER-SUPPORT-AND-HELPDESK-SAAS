@@ -1,21 +1,21 @@
 import { useState, type FormEvent, type JSX } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { fieldDescribedBy } from '@/components/ui/field-ids';
 import { Input } from '@/components/ui/input';
-import { customerDashboardPath, customerLoginPath } from '@/app/routes/route-paths';
+import { customerLoginPath } from '@/app/routes/route-paths';
 import { PasswordInput } from '@/features/auth/components/password-input';
 import { HttpApiError } from '@/services/http-client.service';
 import { customerAuthService } from '../customer-auth.service';
-import { useCustomerSessionStore } from '../customer-session.store';
 import {
   validateCustomerRegister,
   hasFieldErrors,
   type CustomerRegisterFieldErrors,
 } from '../validation';
+import { ResendVerification } from './resend-verification';
 
 const NAME_ID = 'customer-register-name';
 const EMAIL_ID = 'customer-register-email';
@@ -39,27 +39,32 @@ export interface CustomerRegisterFormProps {
   readonly workspaceName: string;
 }
 
+interface RegistrationOutcome {
+  readonly email: string;
+  /** Provider acceptance of the verification email — never invented. */
+  readonly emailAccepted: boolean;
+}
+
 /**
  * Customer registration.
  *
  * The workspace comes from the portal URL (validated server-side by slug), so
- * the form never asks for — or accepts — a workspace or customer id. On
- * success the server already started a session, so the customer lands on their
- * dashboard instead of being asked to sign in again.
+ * the form never asks for — or accepts — a workspace or customer id. A
+ * successful registration does NOT sign the customer in: the account is
+ * unverified, so the form is replaced by a verification-required screen with a
+ * resend action and a link back to sign-in.
  */
 export function CustomerRegisterForm({
   slug,
   workspaceName,
 }: CustomerRegisterFormProps): JSX.Element {
-  const navigate = useNavigate();
-  const startSession = useCustomerSessionStore((state) => state.startSession);
-
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<CustomerRegisterFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registered, setRegistered] = useState<RegistrationOutcome | null>(null);
 
   async function handleSubmit(): Promise<void> {
     if (isSubmitting) return;
@@ -76,18 +81,41 @@ export function CustomerRegisterForm({
         email: email.trim(),
         password,
       });
-      startSession({
-        customer: payload.customer,
-        workspace: payload.workspace,
-        accessToken: payload.tokens.accessToken,
-        slug,
+      setRegistered({
+        email: payload.customer.email,
+        emailAccepted: payload.verificationEmailAccepted,
       });
-      void navigate(customerDashboardPath(slug), { replace: true });
     } catch (error) {
       setFormError(describeRegisterError(error));
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  if (registered !== null) {
+    return (
+      <div className="space-y-4">
+        <Alert
+          tone={registered.emailAccepted ? 'success' : 'warning'}
+          title={registered.emailAccepted ? 'Check your email' : 'Verification email not sent'}
+        >
+          {registered.emailAccepted
+            ? `We sent a verification link to ${registered.email}. Open it to activate your account, then sign in.`
+            : 'Your account was created, but the verification email could not be sent. Request a new link below.'}
+        </Alert>
+
+        <p className="text-sm leading-6 text-muted">
+          Sign-in is available only after your email address is verified. The link expires and can be
+          used once.
+        </p>
+
+        <ResendVerification slug={slug} email={registered.email} />
+
+        <ButtonLink to={customerLoginPath(slug)} variant="ghost" className="w-full">
+          Back to sign in
+        </ButtonLink>
+      </div>
+    );
   }
 
   return (
