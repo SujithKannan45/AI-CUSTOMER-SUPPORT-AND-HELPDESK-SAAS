@@ -1,6 +1,6 @@
 # Customer Portal & Customer Authentication
 
-Prompts 26–27 add a **second, independent identity system** to the application:
+Prompts 26–28 add a **second, independent identity system** to the application:
 people who receive support from a workspace can register, verify their email,
 sign in, recover their password and use a customer portal that shows only their
 own requests. Workspace authentication (owners, admins, agents) is unchanged and
@@ -14,7 +14,7 @@ customer        ── /api/v1/customer-portal/:workspaceSlug/* + /auth/*
                    cookie `customer_refresh_token` · JWT aud `customer-portal` · Customer
                    UI: /customer/:workspaceSlug/{login,register,verify-email,
                                                 forgot-password,reset-password,
-                                                dashboard,tickets,profile}
+                                                dashboard,tickets,notifications,profile}
 ```
 
 ## 1. Identity model
@@ -313,7 +313,78 @@ ticket detail labels these as "Customer (self-service portal)".
   `messageVariants` and honour `prefers-reduced-motion`; all portal code lives in
   lazy route chunks, so none of it (or Framer Motion) is added to the entry bundle.
 
-## 10. Local development and testing
+## 10. Notifications (Prompt 28)
+
+The portal has a real notification inbox for **public staff replies** and two
+channel switches. It reuses the existing notification collection, email delivery
+ledger and provider adapter — there is no second notification or email system.
+
+### What triggers what
+
+| Event | Staff audience | Customer audience |
+| --- | --- | --- |
+| Customer opens a ticket | Staff with `ticket.assign` (owner/admin), or the assignee | none (their own action) |
+| Customer public reply | Assigned agent; if unassigned, staff with `conversation.reply` | none (their own reply) |
+| Agent public reply | Existing staff audience (assignee + staff creator) | the ticket's customer (`customer.public_reply`) |
+| Internal note | none (Prompt 16 policy) | **never** — no in-app row, no email, no preview |
+
+A customer notification carries the ticket number + subject in its title and
+`<agent display name>: <PUBLIC reply preview>` (≤500 chars, preview ≤200) in its
+body, and points at `entityType: 'ticket'` / the ticket id. The email is rendered
+from the delivery ledger (`title`, `body`, `linkPath`) and contains the
+workspace name, ticket reference + subject, the agent name and preview, a
+`View your ticket` CTA (`CLIENT_URL/customer/<slug>/tickets/<id>`) and a
+plain-text alternative. Every dynamic value is HTML-escaped.
+
+### Content law (internal notes)
+
+The dispatcher re-reads the PERSISTED message and requires its stored
+`visibility === 'PUBLIC'` before composing any preview, so a buggy or forged
+PUBLIC event for an internal note still produces nothing. Internal note text
+never enters a notification row, a delivery ledger row, an email body or the
+portal thread (the driver asserts all four).
+
+### Preferences
+
+`GET/PATCH /notifications/preferences` returns `{ inAppEnabled, emailEnabled }`
+(defaults `true`, stored inside the customer document). `inAppEnabled` controls
+portal inbox rows for public staff replies; `emailEnabled` controls the reply
+email. **Account-security email is never gated**: with both switches off, a
+password reset still sends (asserted in `verify:customer-notifications`).
+
+### API (all self-scoped by the portal token)
+
+```
+GET    /:workspaceSlug/notifications                  page, limit (≤50), newest first, + unreadCount
+GET    /:workspaceSlug/notifications/unread-count
+GET    /:workspaceSlug/notifications/preferences
+PATCH  /:workspaceSlug/notifications/preferences      { inAppEnabled?, emailEnabled? } (≥1, strict)
+POST   /:workspaceSlug/notifications/read-all
+POST   /:workspaceSlug/notifications/:notificationId/read
+```
+
+A foreign customer's notification id and an unknown id both answer `404`. The
+staff token is rejected with `401`, and a customer token is rejected by the
+staff notification routes with `401`. There is no route that accepts a customer
+or workspace id, so cross-customer/cross-tenant access is unrepresentable.
+
+### Delivery honesty
+
+The email is attempted inline through the existing ledger (bounded retries, same
+backoff). A provider failure leaves the message and the in-app notification
+intact and records `RETRY_PENDING` with a stable error code; progress requires
+the documented `sweepEmailDeliveries()` entry point (no queue/worker). `SENT`
+means provider acceptance, not inbox delivery; bounce handling is not
+implemented by the provider seam.
+
+### Frontend
+
+A `Notifications` tab with a server-backed unread badge, the inbox page
+(`/notifications`) with unread styling, per-item and bulk mark-as-read, `View
+request` links, loading/empty/error states, and the two preference switches with
+their security-email exemption stated in copy.
+
+## 11. Local development and testing
 
 ```bash
 # backend (needs MONGODB_URI; see server/.env / npm run db:memory)
@@ -372,7 +443,7 @@ Frontend tests live next to the code:
   rules, mismatch, success redirect, server rejection;
 - `pages/customer/customer-ticket-detail.page.test.tsx` — thread, replies, 404.
 
-## 11. Configuration
+## 12. Configuration
 
 | Variable | Purpose |
 | --- | --- |
@@ -384,7 +455,7 @@ Frontend tests live next to the code:
 | `DEV_EMAIL_OUTBOX_DIR` | development-only JSON-lines mail capture; ignored in production |
 | `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `SMTP_*` | shared provider configuration (see §7) |
 
-## 12. Status
+## 13. Status
 
 | Capability | Status |
 | --- | --- |
@@ -392,15 +463,17 @@ Frontend tests live next to the code:
 | Customer forgot/reset password, session + access-token revocation | **Implemented**; tested with the local adapter |
 | Templates, link generation, ledger rows, failure honesty | **Implemented**; rendering/lifecycle asserted by the driver |
 | Real SMTP/SES delivery | **Not verified** — requires provider credentials, a verified sender domain and an inbox check |
-| Async email queue/worker | **Not implemented** (no Redis/BullMQ); customer account emails are single-attempt by design |
+| Customer notification inbox, preferences, reply email | **Implemented**; `verify:customer-notifications` (91/91) with the local adapter |
+| Async email queue/worker | **Not implemented** (no Redis/BullMQ); customer account emails are single-attempt by design, notification mail retries only via `sweepEmailDeliveries()` |
 
-## 13. Known limitations
+## 14. Known limitations
 
 - Customer attachments are not supported (the message API has no upload path).
 - Customers cannot reopen, close or cancel their own requests; the team manages the
   lifecycle.
-- No customer notification email or in-app feed: replies are visible when the
-  customer revisits the request. (Account-security emails are separate and do work.)
+- Notifications cover public staff replies only: status changes, resolution and
+  assignments do not notify customers, and there is no real-time push (the feed is
+  REST + refresh). Real SMTP/SES delivery of the reply email is unverified.
 - Password-change confirmation is best effort; a failure is recorded on the ledger
   and does not affect the reset.
 - Email verification / reset links cannot be revoked by an admin through a UI;

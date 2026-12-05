@@ -117,6 +117,27 @@ export async function findMessageInConversation(
 }
 
 /**
+ * Reads ONE message by id scoped by WORKSPACE only (Prompt 28).
+ *
+ * Used by the notification mapping, which receives a message id from a
+ * persisted domain event and must re-read the STORED visibility before it
+ * composes any customer-facing preview (a mislabelled event cannot promote an
+ * internal note). It is workspace-scoped like every query in this module, and
+ * is never exposed through an HTTP route.
+ */
+export async function findMessageInWorkspace(
+  workspaceId: Types.ObjectId,
+  messageId: Types.ObjectId,
+): Promise<MessageDocument | null> {
+  const filter: FilterQuery<MessageDocument> = {
+    ...tenantFilter(workspaceId),
+    _id: messageId,
+  };
+  assertTenantScope(filter, 'findMessageInWorkspace');
+  return MessageModel.findOne(filter);
+}
+
+/**
  * History-preserving body edit: scoped `findOneAndUpdate` on the body ONLY.
  * Visibility and all references are structurally unreachable here.
  */

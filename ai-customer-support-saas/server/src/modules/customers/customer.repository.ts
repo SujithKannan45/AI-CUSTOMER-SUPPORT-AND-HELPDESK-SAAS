@@ -9,7 +9,11 @@ import {
 
 import type { CustomerListSpec } from './customer.dto.js';
 import { CustomerModel } from './customer.model.js';
-import type { CustomerDocument, CustomerStatus } from './customer.types.js';
+import type {
+  CustomerDocument,
+  CustomerNotificationPreferences,
+  CustomerStatus,
+} from './customer.types.js';
 import type { UpdateCustomerInput } from './customer.validation.js';
 
 /**
@@ -236,6 +240,44 @@ export async function updateCustomer(
     }
     throw error;
   }
+}
+
+/**
+ * Applies a notification-preference patch (Prompt 28) scoped to BOTH workspace
+ * and id, on a LIVE customer only.
+ *
+ * The update document is built key-by-key from the validated input, so only
+ * the two channel switches are reachable: `workspaceId`, `email`, `status`,
+ * credentials and every other customer field are structurally unwritable here
+ * (a settings toggle can never become a mass-assignment hole).
+ */
+export async function updateCustomerNotificationPreferences(
+  workspaceId: Types.ObjectId,
+  customerId: Types.ObjectId,
+  updates: Partial<CustomerNotificationPreferences>,
+): Promise<CustomerDocument | null> {
+  const set: Record<string, unknown> = {};
+  if (updates.inAppEnabled !== undefined) {
+    set['notificationPreferences.inAppEnabled'] = updates.inAppEnabled;
+  }
+  if (updates.emailEnabled !== undefined) {
+    set['notificationPreferences.emailEnabled'] = updates.emailEnabled;
+  }
+  if (Object.keys(set).length === 0) {
+    return findCustomerInWorkspace(workspaceId, customerId);
+  }
+
+  const filter: FilterQuery<CustomerDocument> = {
+    ...tenantFilter(workspaceId),
+    _id: customerId,
+    deletedAt: null,
+  };
+  assertTenantScope(filter, 'updateCustomerNotificationPreferences');
+
+  // MongoDB creates the parent path on `$set`, and the untouched switch is
+  // resolved to its default on read (never written here), so a one-field patch
+  // cannot reset the other channel.
+  return CustomerModel.findOneAndUpdate(filter, { $set: set }, { new: true, runValidators: true });
 }
 
 /**

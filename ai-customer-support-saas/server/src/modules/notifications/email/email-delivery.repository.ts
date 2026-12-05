@@ -29,6 +29,8 @@ export interface CreateEmailDeliveryInput {
   readonly recipientId: Types.ObjectId;
   readonly notificationId: Types.ObjectId | null;
   readonly to: string;
+  /** CUSTOMER email CTA (Prompt 28); omitted/null for staff mail. */
+  readonly linkPath?: string | null;
   readonly templateKey: EmailTemplateKey;
   readonly title: string;
   readonly body: string;
@@ -61,6 +63,7 @@ export async function createEmailDeliveryIfAbsent(
       recipientId: input.recipientId,
       notificationId: input.notificationId,
       to: input.to,
+      linkPath: input.linkPath ?? null,
       templateKey: input.templateKey,
       title: input.title,
       body: input.body,

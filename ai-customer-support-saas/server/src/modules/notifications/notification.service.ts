@@ -62,6 +62,7 @@ export async function listNotificationsFlow(
 ): Promise<NotificationListPayload> {
   const result = await listNotifications({
     workspaceId: new Types.ObjectId(context.workspaceId),
+    recipientType: 'USER',
     recipientId: new Types.ObjectId(context.actorId),
     page: query.page,
     limit: query.limit,

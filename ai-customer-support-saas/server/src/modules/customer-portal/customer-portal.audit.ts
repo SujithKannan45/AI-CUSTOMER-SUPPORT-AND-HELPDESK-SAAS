@@ -29,6 +29,7 @@ export const CUSTOMER_PORTAL_AUDIT_ACTIONS = {
   ticketCreated: 'customer.ticket_created',
   messageSent: 'customer.message_sent',
   conversationStarted: 'customer.conversation_started',
+  notificationPreferencesUpdated: 'customer.notification_preferences_updated',
 } as const;
 
 export type CustomerPortalAuditAction =
@@ -39,7 +40,12 @@ export interface CustomerPortalAuditInput {
   readonly workspaceId: Types.ObjectId;
   /** Always the authenticated CUSTOMER id (never a staff user). */
   readonly actorId: Types.ObjectId;
-  readonly resourceType: 'customer' | 'ticket' | 'conversation' | 'message';
+  readonly resourceType:
+    | 'customer'
+    | 'ticket'
+    | 'conversation'
+    | 'message'
+    | 'notification_preferences';
   readonly resourceId?: string;
   readonly metadata?: Record<string, unknown>;
   readonly request?: Request;

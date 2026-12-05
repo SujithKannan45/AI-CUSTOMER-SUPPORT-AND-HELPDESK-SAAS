@@ -177,6 +177,9 @@ async function searchByType(
     case 'notification': {
       const result = await listNotifications({
         workspaceId,
+        // STAFF-only: a customer's portal notification is never searchable from
+        // the workspace surface (Prompt 28), even when the ids could collide.
+        recipientType: 'USER',
         recipientId: new Types.ObjectId(context.actorId),
         page: 1,
         limit,

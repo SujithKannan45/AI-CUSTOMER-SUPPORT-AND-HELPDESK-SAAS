@@ -121,6 +121,56 @@ export interface CustomerMessageListPayload {
   readonly hasMore: boolean;
 }
 
+/**
+ * Customer-portal notifications (Prompt 28).
+ *
+ * Mirrors `server/src/modules/notifications/customer-notification.dto.ts`: no
+ * workspace id, no recipient id, no event key, and no internal-note content
+ * (the server never puts any in a customer notification).
+ */
+export interface CustomerNotification {
+  readonly id: string;
+  readonly type: string;
+  readonly title: string;
+  readonly body: string;
+  /** Customer notifications always point at one of the customer's own tickets. */
+  readonly entityType: 'ticket';
+  readonly entityId: string;
+  /** null = unread. */
+  readonly readAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface CustomerNotificationListPayload {
+  readonly items: readonly CustomerNotification[];
+  readonly page: number;
+  readonly limit: number;
+  readonly total: number;
+  readonly hasMore: boolean;
+  readonly unreadCount: number;
+}
+
+export interface CustomerNotificationPreferences {
+  /** Portal inbox entries for public staff replies. */
+  readonly inAppEnabled: boolean;
+  /** Email sent for public staff replies. Never gates account-security mail. */
+  readonly emailEnabled: boolean;
+}
+
+export interface CustomerNotificationPreferencesPayload {
+  readonly preferences: CustomerNotificationPreferences;
+}
+
+export interface CustomerNotificationReadPayload {
+  readonly notification: CustomerNotification;
+}
+
+export interface CustomerNotificationReadAllPayload {
+  readonly markedRead: number;
+}
+
+export const CUSTOMER_NOTIFICATION_PAGE_SIZE = 10;
+
 export interface CustomerTicketListQuery {
   readonly page?: number;
   readonly limit?: number;

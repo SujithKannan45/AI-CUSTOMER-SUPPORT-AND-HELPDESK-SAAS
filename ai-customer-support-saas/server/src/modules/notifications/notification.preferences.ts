@@ -1,4 +1,5 @@
 import type {
+  CustomerNotificationType,
   NotificationCategory,
   NotificationPreferenceValues,
   NotificationType,
@@ -92,4 +93,60 @@ export function decideChannels(
     inApp: preferences.inAppEnabled && categoryEnabled,
     email: preferences.emailEnabled && categoryEnabled,
   };
+}
+
+// ── Customer (portal) preferences ────────────────────────────────────────────
+
+/**
+ * Customer notification channel preferences (Prompt 28).
+ *
+ * Deliberately minimal: two channel switches, no categories. A customer has
+ * exactly one optional notification stream (public staff replies), so a
+ * category model would be a settings page with one meaningful toggle.
+ *
+ * SCOPE — exactly what each switch controls:
+ * - `inAppEnabled` — in-app inbox entries for public staff replies.
+ * - `emailEnabled` — the transactional email sent for a public staff reply.
+ *
+ * NEVER affected by these switches: account-security mail (email verification,
+ * password reset, password-changed notice). Those are sent by the auth module
+ * through the same delivery ledger but bypass notification preferences
+ * entirely — a customer cannot mute their way out of account recovery.
+ */
+export interface CustomerNotificationPreferenceValues {
+  readonly inAppEnabled: boolean;
+  readonly emailEnabled: boolean;
+}
+
+export const DEFAULT_CUSTOMER_NOTIFICATION_PREFERENCES: CustomerNotificationPreferenceValues = {
+  inAppEnabled: true,
+  emailEnabled: true,
+};
+
+/** Resolves a stored (possibly absent/partial) preference record into values. */
+export function resolveCustomerPreferenceValues(
+  document: Partial<CustomerNotificationPreferenceValues> | null | undefined,
+): CustomerNotificationPreferenceValues {
+  if (document === null || document === undefined) {
+    return DEFAULT_CUSTOMER_NOTIFICATION_PREFERENCES;
+  }
+  return {
+    inAppEnabled: document.inAppEnabled ?? DEFAULT_CUSTOMER_NOTIFICATION_PREFERENCES.inAppEnabled,
+    emailEnabled: document.emailEnabled ?? DEFAULT_CUSTOMER_NOTIFICATION_PREFERENCES.emailEnabled,
+  };
+}
+
+/**
+ * Channel decision for a customer notification.
+ *
+ * Every customer notification type is optional (operational), so both channels
+ * simply follow the switches. Kept as a function — not an inline boolean — so
+ * a future mandatory customer notice (e.g. a security alert delivered through
+ * this path) has exactly one place to opt out of the preference gate.
+ */
+export function decideCustomerChannels(
+  _type: CustomerNotificationType,
+  preferences: CustomerNotificationPreferenceValues,
+): NotificationChannelDecision {
+  return { inApp: preferences.inAppEnabled, email: preferences.emailEnabled };
 }

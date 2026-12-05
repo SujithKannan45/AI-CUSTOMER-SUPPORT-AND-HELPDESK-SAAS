@@ -2,7 +2,11 @@ import { Schema, model, type CallbackWithoutResultAndOptionalError, type Model, 
 
 import { EMAIL_PATTERN, PHONE_PATTERN, URL_PATTERN } from '../../database/schema-validators.js';
 
-import { CUSTOMER_STATUSES, type CustomerDocument } from './customer.types.js';
+import {
+  CUSTOMER_STATUSES,
+  type CustomerDocument,
+  type CustomerNotificationPreferences,
+} from './customer.types.js';
 
 /** Hard bounds for the `tags` array — prevents unbounded-array write abuse. */
 export const MAX_CUSTOMER_TAGS = 20;
@@ -30,6 +34,20 @@ type CustomerTypeModel = Model<
  * flows). Usage: `CustomerModel.countDocuments(filter, WITH_DELETED)`.
  */
 export const WITH_DELETED = { withDeleted: true } as const;
+
+/**
+ * Notification channel switches (Prompt 28). Defaults are defined HERE and
+ * mirrored by `DEFAULT_CUSTOMER_NOTIFICATION_PREFERENCES` in
+ * notification.preferences.ts; `resolveCustomerPreferenceValues` is what every
+ * reader uses, so an absent subdocument still means "both enabled".
+ */
+const customerNotificationPreferencesSchema = new Schema<CustomerNotificationPreferences>(
+  {
+    inAppEnabled: { type: Boolean, default: true, required: true },
+    emailEnabled: { type: Boolean, default: true, required: true },
+  },
+  { _id: false },
+);
 
 /**
  * Customer — tenant-scoped end-user profile.
@@ -115,6 +133,11 @@ const customerSchema = new Schema<CustomerDocument, CustomerTypeModel, CustomerI
     },
     lastLoginAt: {
       type: Date,
+    },
+    /** Embedded channel switches — no index, read with the document. */
+    notificationPreferences: {
+      type: customerNotificationPreferencesSchema,
+      default: undefined,
     },
     tags: {
       type: [String],

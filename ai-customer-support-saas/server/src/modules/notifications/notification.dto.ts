@@ -2,7 +2,7 @@ import type {
   NotificationDocument,
   NotificationEntityType,
   NotificationPreferenceValues,
-  NotificationType,
+  StoredNotificationType,
 } from './notification.types.js';
 
 /**
@@ -19,7 +19,8 @@ import type {
 export interface NotificationDto {
   readonly id: string;
   readonly workspaceId: string;
-  readonly type: NotificationType;
+  /** Staff vocabulary for the staff inbox; a customer type never appears here. */
+  readonly type: StoredNotificationType;
   readonly title: string;
   readonly body: string;
   readonly entityType: NotificationEntityType;

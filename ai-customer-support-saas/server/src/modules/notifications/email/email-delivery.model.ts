@@ -3,7 +3,7 @@ import { Schema, model } from 'mongoose';
 import {
   CUSTOMER_AUTH_EMAIL_TYPES,
   EMAIL_DELIVERY_STATUSES,
-  NOTIFICATION_TYPES,
+  STORED_NOTIFICATION_TYPES,
   type EmailDeliveryDocument,
 } from '../notification.types.js';
 
@@ -61,9 +61,20 @@ const emailDeliverySchema = new Schema<EmailDeliveryDocument>(
       lowercase: true,
       maxlength: 254,
     },
+    /**
+     * Portal CTA of a CUSTOMER email (Prompt 28) — persisted so a retry renders
+     * the same link. Null for staff mail. Never contains a token or a query
+     * string: it is `${CLIENT_URL}/customer/<slug>/tickets/<ticketId>`.
+     */
+    linkPath: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 2048,
+    },
     templateKey: {
       type: String,
-      enum: [...NOTIFICATION_TYPES, ...CUSTOMER_AUTH_EMAIL_TYPES],
+      enum: [...STORED_NOTIFICATION_TYPES, ...CUSTOMER_AUTH_EMAIL_TYPES],
       required: true,
     },
     title: {

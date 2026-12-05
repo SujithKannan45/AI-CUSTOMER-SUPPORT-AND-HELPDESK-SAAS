@@ -38,6 +38,39 @@ export const NOTIFICATION_TYPES = [
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /**
+ * CUSTOMER-facing notification types (Prompt 28).
+ *
+ * They are deliberately a SEPARATE vocabulary from `NotificationType`:
+ * - staff preferences are category-based (`NotificationCategory`), customer
+ *   preferences are channel-only, so folding these in would force a
+ *   meaningless staff category;
+ * - the staff email template registry is `Record<NotificationType, …>`, and a
+ *   customer notification renders a different (portal-link) template.
+ *
+ * The inbox collection still stores both, discriminated by `recipientType`.
+ */
+export const CUSTOMER_NOTIFICATION_TYPES = ['customer.public_reply'] as const;
+export type CustomerNotificationType = (typeof CUSTOMER_NOTIFICATION_TYPES)[number];
+
+/** Every notification type the inbox collection can store. */
+export const STORED_NOTIFICATION_TYPES = [
+  ...NOTIFICATION_TYPES,
+  ...CUSTOMER_NOTIFICATION_TYPES,
+] as const;
+export type StoredNotificationType = NotificationType | CustomerNotificationType;
+
+/**
+ * Which identity system a notification belongs to.
+ *
+ * Staff (User) and portal (Customer) ids live in different collections, so the
+ * discriminator is required for every query: a customer can never be served a
+ * staff inbox row (or the reverse), even in the impossible case of an id
+ * collision.
+ */
+export const NOTIFICATION_RECIPIENT_TYPES = ['USER', 'CUSTOMER'] as const;
+export type NotificationRecipientType = (typeof NOTIFICATION_RECIPIENT_TYPES)[number];
+
+/**
  * Customer account-security email templates (Prompt 27).
  *
  * They share the ONE delivery ledger and provider adapter with notification
@@ -54,11 +87,26 @@ export const CUSTOMER_AUTH_EMAIL_TYPES = [
 export type CustomerAuthEmailType = (typeof CUSTOMER_AUTH_EMAIL_TYPES)[number];
 
 /** Every template key the email delivery ledger can hold. */
-export type EmailTemplateKey = NotificationType | CustomerAuthEmailType;
+export type EmailTemplateKey =
+  | NotificationType
+  | CustomerNotificationType
+  | CustomerAuthEmailType;
 
-/** Narrows a ledger template key to the notification vocabulary. */
+/** Narrows a ledger template key to the STAFF notification vocabulary. */
 export function isNotificationType(value: string): value is NotificationType {
   return (NOTIFICATION_TYPES as readonly string[]).includes(value);
+}
+
+/** Narrows a ledger template key to the CUSTOMER notification vocabulary. */
+export function isCustomerNotificationType(
+  value: string,
+): value is CustomerNotificationType {
+  return (CUSTOMER_NOTIFICATION_TYPES as readonly string[]).includes(value);
+}
+
+/** Narrows a ledger template key to the account-security vocabulary. */
+export function isCustomerAuthEmailType(value: string): value is CustomerAuthEmailType {
+  return (CUSTOMER_AUTH_EMAIL_TYPES as readonly string[]).includes(value);
 }
 
 /** The entity a notification points at (the frontend resolves its own route). */
@@ -133,8 +181,11 @@ export type NotificationPreferenceValues = {
  * produces the same key and the unique index rejects the second insert.
  */
 export interface NotificationDocument extends TenantScopedDocument {
+  /** USER = staff inbox; CUSTOMER = portal inbox (Prompt 28). */
+  recipientType: NotificationRecipientType;
+  /** A staff User id or a Customer id, per `recipientType`. */
   recipientId: Types.ObjectId;
-  type: NotificationType;
+  type: StoredNotificationType;
   /** Short, content-safe headline (e.g. "You were assigned ticket TCK-1042"). */
   title: string;
   /** One-line, content-safe description (never a message body or note). */
@@ -184,6 +235,12 @@ export interface EmailDeliveryDocument extends TenantScopedDocument {
   notificationId: Types.ObjectId | null;
   /** Recipient address SNAPSHOT (never re-resolved at retry time). */
   to: string;
+  /**
+   * Absolute-or-root-relative portal path the CUSTOMER email links to (Prompt
+   * 28). Null for staff mail, which has no per-recipient link. Persisted so a
+   * retry re-renders the exact same call to action.
+   */
+  linkPath: string | null;
   templateKey: EmailTemplateKey;
   /** Content-safe headline reused for (re)rendering — same law as the inbox row. */
   title: string;
@@ -214,13 +271,33 @@ export interface EmailDeliveryDocument extends TenantScopedDocument {
  * email rendering.
  */
 export interface NotificationIntent {
+  readonly recipientType: NotificationRecipientType;
   readonly recipientId: Types.ObjectId;
-  readonly type: NotificationType;
+  readonly type: StoredNotificationType;
   readonly title: string;
   readonly body: string;
   readonly entityType: NotificationEntityType;
   readonly entityId: Types.ObjectId;
   readonly eventKey: string;
+}
+
+/**
+ * A CUSTOMER-facing notification intent (Prompt 28).
+ *
+ * Produced only for PERSISTED PUBLIC agent messages; the preview is bounded and
+ * derived from the public body, never from an internal note. `linkPath` is the
+ * portal deep link carried into the email (and ignored by the in-app record,
+ * which resolves its own route from `entityType`/`entityId`).
+ */
+export interface CustomerNotificationIntent {
+  readonly recipientId: Types.ObjectId;
+  readonly type: CustomerNotificationType;
+  readonly title: string;
+  readonly body: string;
+  readonly entityType: NotificationEntityType;
+  readonly entityId: Types.ObjectId;
+  readonly eventKey: string;
+  readonly linkPath: string;
 }
 
 /** Facts the mapping layer needs about the affected ticket (bounded, no content). */

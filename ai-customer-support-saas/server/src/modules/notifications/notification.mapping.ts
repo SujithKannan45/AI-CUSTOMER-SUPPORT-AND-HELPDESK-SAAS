@@ -2,15 +2,28 @@ import { Types } from 'mongoose';
 
 import { env } from '../../config/env.config.js';
 import type { ConversationMessageCreatedEvent } from '../conversations/conversation.events.js';
+import { findMessageInWorkspace } from '../conversations/message.repository.js';
 import type { EscalationEvent } from '../escalations/escalation.events.js';
 import { findEscalationInWorkspace } from '../escalations/escalation.repository.js';
-import { roleHasPermission, type WorkspacePermission } from '../rbac/rbac.permissions.js';
+import {
+  roleHasPermission,
+  WORKSPACE_PERMISSIONS,
+  type WorkspacePermission,
+} from '../rbac/rbac.permissions.js';
 import type { TicketEvent } from '../tickets/ticket.events.js';
 import { findTicketInWorkspace } from '../tickets/ticket.repository.js';
 import type { TicketPriority, TicketStatus } from '../tickets/ticket.types.js';
-import { listActiveWorkspaceMembers } from '../workspaces/workspace.repository.js';
+import { findActiveUserContact } from '../users/user.repository.js';
+import {
+  findWorkspaceById,
+  listActiveWorkspaceMembers,
+} from '../workspaces/workspace.repository.js';
 
-import type { NotificationEntityType, NotificationType } from './notification.types.js';
+import type {
+  CustomerNotificationIntent,
+  NotificationEntityType,
+  NotificationType,
+} from './notification.types.js';
 
 /**
  * The ONE event → notification mapping (Prompt 16 §4).
@@ -23,14 +36,20 @@ import type { NotificationEntityType, NotificationType } from './notification.ty
  *   is excluded (nobody needs a notification for their own click), duplicates
  *   are collapsed, and queue fan-out is capped by NOTIFICATION_MAX_RECIPIENTS
  *   in a deterministic order.
- * - CONTENT: title/body are composed from machine facts (number, status,
- *   priority, trigger type). Conversation bodies, internal notes, AI prompts,
- *   retrieved passages, resolution notes and cancel reasons are never read —
- *   not filtered, simply never touched.
+ * - CONTENT: ticket/escalation titles and bodies are composed from machine
+ *   facts (number, status, priority, trigger type) — never a description,
+ *   note, AI prompt or passage. The ONE exception is a PUBLIC conversation
+ *   reply, where Prompt 28 requires a short preview: that preview is read from
+ *   the PERSISTED message and only after the stored visibility is re-checked
+ *   as PUBLIC, so an internal note can never produce one.
  * - TYPE: the notification vocabulary (and therefore the email template key).
  *
  * Unmapped events return `null`: unassigned tickets and INTERNAL notes are real
  * events with no notification by design.
+ *
+ * Prompt 28 adds a CUSTOMER audience: a public staff reply also maps to one
+ * customer-facing intent (portal deep link + safe preview). Both audiences are
+ * returned together so the dispatcher applies each one's own preferences.
  */
 
 export interface MappedNotification {
@@ -44,8 +63,21 @@ export interface MappedNotification {
   readonly eventKey: string;
 }
 
+/**
+ * Everything one domain event maps to. `staff` is the existing Prompt 16
+ * audience; `customer` is the Prompt 28 portal audience. Either may be null.
+ */
+export interface MappedDispatch {
+  readonly staff: MappedNotification | null;
+  readonly customer: CustomerNotificationIntent | null;
+}
+
 const TITLE_MAX = 200;
 const BODY_MAX = 500;
+/** Characters of a PUBLIC reply carried into a preview (in-app body + email). */
+const PREVIEW_MAX = 200;
+/** Customer portal route prefix (the SPA's slug-addressed portal). */
+const PORTAL_BASE_PATH = '/customer';
 
 const STATUS_LABELS: Readonly<Record<TicketStatus, string>> = {
   OPEN: 'Open',
@@ -206,29 +238,125 @@ export async function mapTicketEvent(event: TicketEvent): Promise<MappedNotifica
 
 // ── Conversation events ──────────────────────────────────────────────────────
 
-export function mapConversationEvent(event: ConversationMessageCreatedEvent): MappedNotification | null {
-  // INTERNAL staff notes are never customer-facing and never notified.
-  if (event.visibility !== 'PUBLIC') return null;
+/** Stable idempotency key for the customer-facing side of one public reply. */
+export function customerReplyEventKey(messageId: string): string {
+  return `customer:${messageId}:public_reply`;
+}
 
-  const ticketLabel = event.ticketNumber.length > 0 ? event.ticketNumber : 'ticket';
-  const recipients = audience(
+/** Collapses a body into a bounded, single-line preview. */
+function previewOf(body: string): string {
+  return bounded(body, PREVIEW_MAX);
+}
+
+/**
+ * Resolves the STAFF audience for a public reply.
+ *
+ * - Customer reply: the assigned agent; when the ticket is still in triage, the
+ *   staff who can actually answer (`conversation.reply`), capped deterministically.
+ * - Staff reply: the existing Prompt 16 audience (assignee + staff creator).
+ *   The sender is always excluded.
+ */
+async function staffAudienceOf(
+  event: ConversationMessageCreatedEvent,
+): Promise<Types.ObjectId[]> {
+  if (event.senderType === 'CUSTOMER') {
+    if (event.ticketAssigneeId !== null) {
+      return audience([event.ticketAssigneeId], event.senderId);
+    }
+    return deskRecipients(
+      event.workspaceId,
+      WORKSPACE_PERMISSIONS.replyToConversations,
+      event.senderId,
+    );
+  }
+  return audience(
     [
       event.ticketAssigneeId,
       event.ticketCreatedByType === 'USER' ? event.ticketCreatedById : null,
     ],
     event.senderId,
   );
-  if (recipients.length === 0) return null;
+}
+
+/**
+ * Builds the customer-facing intent for a PUBLIC staff reply.
+ *
+ * The recipient is the TICKET's customer (read from the persisted ticket, never
+ * from the event's creator field — a staff-created ticket can name a different
+ * person). The portal deep link is built from the workspace slug + ticket id, so
+ * a notification can only ever point at its own tenant's ticket.
+ */
+async function mapCustomerReply(
+  event: ConversationMessageCreatedEvent,
+  workspaceId: Types.ObjectId,
+  preview: string,
+  ticketLabel: string,
+): Promise<CustomerNotificationIntent | null> {
+  const [ticket, workspace, agent] = await Promise.all([
+    findTicketInWorkspace(workspaceId, new Types.ObjectId(event.ticketId)),
+    findWorkspaceById(workspaceId),
+    findActiveUserContact(new Types.ObjectId(event.senderId)),
+  ]);
+  if (ticket === null || workspace === null) return null;
+
+  const agentName = agent === null ? 'The support team' : agent.name;
 
   return {
-    type: 'conversation.public_message',
-    eventKey: event.eventKey,
-    title: bounded(`New reply on ${ticketLabel}`, TITLE_MAX),
-    body: bounded(`Ticket ${ticketLabel}: ${event.ticketSubject}`, BODY_MAX),
-    entityType: 'conversation',
-    entityId: new Types.ObjectId(event.conversationId),
-    recipients,
+    recipientId: ticket.customerId,
+    type: 'customer.public_reply',
+    title: bounded(`New reply on ${ticketLabel}: ${ticket.subject}`, TITLE_MAX),
+    body: bounded(`${agentName}: ${preview}`, BODY_MAX),
+    entityType: 'ticket',
+    entityId: ticket._id,
+    eventKey: customerReplyEventKey(event.messageId),
+    linkPath: `${PORTAL_BASE_PATH}/${encodeURIComponent(workspace.slug)}/tickets/${ticket._id.toHexString()}`,
   };
+}
+
+/**
+ * Maps one conversation event for BOTH audiences.
+ *
+ * Security law (Prompt 28): the persisted message is re-read here and its
+ * STORED visibility decides everything — an event that claims PUBLIC for an
+ * INTERNAL note produces no notification and no preview, so internal note
+ * content cannot reach a customer through a notification or an email.
+ */
+export async function mapConversationEvent(
+  event: ConversationMessageCreatedEvent,
+): Promise<MappedDispatch> {
+  const none: MappedDispatch = { staff: null, customer: null };
+  if (event.visibility !== 'PUBLIC') return none;
+
+  const workspaceId = new Types.ObjectId(event.workspaceId);
+  const message = await findMessageInWorkspace(
+    workspaceId,
+    new Types.ObjectId(event.messageId),
+  );
+  if (message === null || message.visibility !== 'PUBLIC') return none;
+
+  const ticketLabel = event.ticketNumber.length > 0 ? event.ticketNumber : 'ticket';
+  const preview = previewOf(message.body);
+
+  const recipients = await staffAudienceOf(event);
+  const staff: MappedNotification | null =
+    recipients.length === 0
+      ? null
+      : {
+          type: 'conversation.public_message',
+          eventKey: event.eventKey,
+          title: bounded(`New reply on ${ticketLabel}`, TITLE_MAX),
+          body: bounded(`Ticket ${ticketLabel}: ${preview}`, BODY_MAX),
+          entityType: 'conversation',
+          entityId: new Types.ObjectId(event.conversationId),
+          recipients,
+        };
+
+  const customer =
+    event.senderType === 'AGENT'
+      ? await mapCustomerReply(event, workspaceId, preview, ticketLabel)
+      : null;
+
+  return { staff, customer };
 }
 
 // ── Escalation events ────────────────────────────────────────────────────────

@@ -1378,3 +1378,53 @@ customer `customerAuthService.me`) against its own token store.
   portal)" using `TicketDto.createdByType`; the staff list has no such column.
 - Browser verification of the portal was limited to the flows described in the
   Prompt 26 report; there are no visual regression tests.
+
+## 21. Notifications UI (Prompt 28)
+
+### Staff header centre
+
+`layouts/components/notification-button.tsx` replaced the Prompt 19 status-only
+bell with a real notification centre. It is still a single header control, so
+nothing else in the shell changed:
+
+- the badge reads `GET /notifications/unread-count` on mount and on workspace
+  change (failures hide the count rather than invent one);
+- opening the panel loads `GET /notifications?limit=10` (newest first) and
+  re-reads the count; the panel is a labelled `role="dialog"` with a disclosure
+  trigger (`aria-expanded`/`aria-controls`), Escape close and outside-click
+  dismiss;
+- unread rows get a filled dot, a tint and a `Mark … as read` button; the footer
+  action calls `POST /notifications/read-all` and disables itself at zero unread;
+- activating a ticket row navigates to `/tickets/:id` (conversations open
+  `/inbox`); escalations have no staff detail route, so they only mark read — no
+  dead link is fabricated;
+- loading, empty (“No notifications yet”) and error-with-retry states are real
+  states of the request, never placeholders.
+
+### Customer portal
+
+- The portal navigation gains a `Notifications` tab with a server-backed unread
+  badge (`features/customer-portal/customer-notification.store.ts` re-reads the
+  count after every portal navigation — never a local increment).
+- `pages/customer/customer-notifications.page.tsx` (own lazy chunk, `/customer/:workspaceSlug/notifications`) lists
+  the customer's notifications newest first with unread/read styling, `View
+  request` links to the related ticket, per-item mark-as-read, mark-all-read, a
+  `Load older notifications` control for server pagination, and loading/empty/
+  error/retry states.
+- The preferences card uses the existing `Switch` primitive for the two channel
+  switches, shows a `Preferences saved.` status, surfaces save failures inline,
+  and states in copy that account-security email is always sent.
+- No new animation library and no extra global bundle: the page is its own
+  chunk (~9.9 kB gzip 3.5 kB) and reuses `PageTransition`, `Switch`, `Alert`,
+  `Card`, `Skeleton`, `EmptyState` and `ErrorState`. `prefers-reduced-motion`
+  continues to apply through the existing CSS/`useReducedMotion` setup.
+
+### Tests
+
+- `layouts/components/notification-button.test.tsx` — real badge, inbox load,
+  single read, mark-all, ticket navigation, empty and error/retry states.
+- `pages/customer/customer-notifications.page.test.tsx` — list + ticket links,
+  empty, error/retry, single read, mark-all, preference update, security-email
+  copy, preference save failure and preference load failure.
+
+The suite is 343 tests across 55 files (`npm test`), all passing.

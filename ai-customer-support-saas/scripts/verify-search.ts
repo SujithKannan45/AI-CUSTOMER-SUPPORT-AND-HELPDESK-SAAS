@@ -310,6 +310,7 @@ async function main(): Promise<void> {
     // Notifications for two recipients in the same workspace (isolation).
     await createNotificationIfAbsent(
       {
+        recipientType: 'USER',
         recipientId: userIds['ada']!,
         type: 'ticket.created',
         title: 'Invoice paid',
@@ -322,6 +323,7 @@ async function main(): Promise<void> {
     );
     await createNotificationIfAbsent(
       {
+        recipientType: 'USER',
         recipientId: userIds['bob']!,
         type: 'ticket.created',
         title: 'Invoice overdue',

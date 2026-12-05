@@ -61,6 +61,12 @@ const CustomerTicketDetailPage = lazy(() =>
 const CustomerProfilePage = lazy(() =>
   import('@/pages/customer/customer-profile.page').then((module) => ({ default: module.CustomerProfilePage })),
 );
+/** Prompt 28: the portal notification inbox (own lazy chunk). */
+const CustomerNotificationsPage = lazy(() =>
+  import('@/pages/customer/customer-notifications.page').then((module) => ({
+    default: module.CustomerNotificationsPage,
+  })),
+);
 /** Prompt 27: account-security destinations (all public, email-link driven). */
 const CustomerVerifyEmailPage = lazy(() =>
   import('@/pages/customer/customer-verify-email.page').then((module) => ({
@@ -126,6 +132,7 @@ const router = createBrowserRouter([
       { path: 'dashboard', element: <CustomerDashboardPage /> },
       { path: 'tickets', element: <CustomerTicketsPage /> },
       { path: 'tickets/:ticketId', element: <CustomerTicketDetailPage /> },
+      { path: 'notifications', element: <CustomerNotificationsPage /> },
       { path: 'profile', element: <CustomerProfilePage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

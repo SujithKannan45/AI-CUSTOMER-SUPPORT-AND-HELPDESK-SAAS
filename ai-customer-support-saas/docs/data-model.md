@@ -472,30 +472,48 @@ server-side).
 
 ## Notification collections (added in the notifications phase)
 
-- **`notifications`** (`modules/notifications`) — one inbox row per
-  (workspace, recipient, event): `recipientId`, `type`
-  (`ticket.* | conversation.public_message | escalation.* | ai.handoff |
-  ai.failure`), `title` (≤200) + `body` (≤500) composed ONLY from machine
-  facts (ticket number, status, priority, trigger codes), `entityType`
-  (`ticket | conversation | escalation`) + `entityId`, `eventKey`,
-  `readAt` (null = unread). No message body, internal note, AI prompt,
-  retrieved passage or resolution note is ever stored — the recipient
-  audience can later include customers, so previews are safe by
-  construction.
+- **`notifications`** (`modules/notifications`) — ONE inbox collection for
+  both audiences, discriminated by `recipientType` (`USER` staff | `CUSTOMER`
+  portal, default `USER`); `recipientId` is a User id or a Customer id
+  accordingly. Fields: `type`, `title` (≤200), `body` (≤500),
+  `entityType` (`ticket | conversation | escalation`) + `entityId`,
+  `eventKey`, `readAt` (null = unread).
+  - Staff vocabulary (`NOTIFICATION_TYPES`): `ticket.*`,
+    `conversation.public_message`, `escalation.*`, `ai.handoff`, `ai.failure`.
+    Titles/bodies are machine facts (number, status, priority, trigger codes).
+  - Customer vocabulary (`CUSTOMER_NOTIFICATION_TYPES`, Prompt 28):
+    `customer.public_reply` only.
+  - Content law: no internal note, AI prompt, retrieved passage, resolution
+    note or ticket description is ever stored. A PUBLIC reply does carry a
+    BOUNDED preview (≤200 chars in the body) — read from the PERSISTED message
+    after its stored visibility is re-checked as `PUBLIC`, so a mislabelled
+    event cannot promote an internal note.
 - **Duplicate-prevention law**: unique
   `{ workspaceId, recipientId, eventKey }`. `eventKey` is derived by the
   publisher from PERSISTED facts (`<entityId>:<kind>:<updatedAtMs>` for
-  tickets, `<messageId>:created` for messages, and
+  tickets, `<messageId>:created` for staff message events, and
   `<escalationId>:<eventType>:<updatedAtMs>` for escalations), so a
   retried/duplicated domain event collapses into the existing row instead of
-  creating a second inbox entry.
+  creating a second inbox entry. Customer events are namespaced
+  (`customer:<messageId>:public_reply`), so the two vocabularies share the
+  index unambiguously.
 - **Indexes**: `idx_notifications_inbox`
   (`{ workspaceId, recipientId, createdAt: -1, _id: -1 }` — newest-first feed
-  with keyset ordering through `_id`), `idx_notifications_unread`
+  with keyset ordering through `_id`; `recipientId` is an ObjectId, so the
+  same index serves the customer inbox with `recipientType` as a residual
+  filter — no extra index was added for Prompt 28), `idx_notifications_unread`
   (`{ workspaceId, recipientId, readAt }` — unread count/filter),
   `uniq_notification_event_per_recipient` (above). Retention/TTL is a
   deploy-time decision (notifications are low-value derived rows); nothing
-  is soft-deleted.
+  is soft-deleted. No index change was required by Prompt 28, so
+  `npm run db:indexes` adds nothing new.
+- **Customer channel preferences (Prompt 28)** — embedded on the Customer as
+  `notificationPreferences: { inAppEnabled, emailEnabled }` (defaults `true`,
+  resolved on read so pre-prompt and staff-managed records still behave as
+  "both enabled"). Scope: portal inbox entries and the public-reply email
+  only. Account-security mail (verification, reset, password-changed) is sent
+  by the auth flows and is NEVER gated by these switches. No new collection or
+  index.
 - **`notification_preferences`** — one row per `{ workspaceId, userId }`
   (unique `uniq_preference_per_member`). Fields: `inAppEnabled`,
   `emailEnabled`, `ticketAssignment`, `ticketUpdates`, `publicReplies`,
@@ -505,19 +523,26 @@ server-side).
   Category switches gate BOTH channels; channel switches are independent
   (email still requires a render source, which the notification/ledger rows
   provide).
-- **`email_deliveries`** — the durable delivery ledger: `recipientId`,
-  `notificationId` (null when in-app was muted), `to` (address snapshot),
-  `templateKey` (a notification type), content-safe `title`/`body` for
-  re-rendering, `status` (`PENDING | PROCESSING | SENT | FAILED |
-  RETRY_PENDING`), `attempts`/`maxAttempts`, `lastErrorCode` (stable
-  machine code), `provider`, `acceptedAt`, `nextAttemptAt`. `SENT` means the
-  PROVIDER ACCEPTED the message — there is no delivery webhook, so it is
-  never described as inbox delivery. Indexes:
+- **`email_deliveries`** — the durable delivery ledger: `recipientType`
+  (`USER | CUSTOMER`), `recipientId`, `notificationId` (null when in-app was
+  muted), `to` (address snapshot), `templateKey` (a staff notification type,
+  a customer notification type, or a customer account-security type),
+  content-safe `title`/`body` for re-rendering, `linkPath` (the portal CTA of
+  a CUSTOMER email; null for staff mail), `status` (`PENDING | PROCESSING |
+  SENT | FAILED | RETRY_PENDING`), `attempts`/`maxAttempts`, `lastErrorCode`
+  (stable machine code), `provider`, `acceptedAt`, `nextAttemptAt`. `SENT`
+  means the PROVIDER ACCEPTED the message — there is no delivery webhook, so
+  it is never described as inbox delivery. `linkPath` never contains a
+  token or a query string. Indexes:
   `uniq_email_delivery_per_recipient_event`
   (`{ workspaceId, eventKey, recipientId }` — no duplicate emails on event
   retries), `idx_email_delivery_sweep`
   (`{ workspaceId, status, nextAttemptAt }`), `idx_email_delivery_recipient`.
-- **Verification** — `npm run verify:notifications` (61/61 checks).
+- **Verification** — `npm run verify:notifications` (79 checks) for staff
+  notifications/email; `npm run verify:customer-notifications` (91 checks) for
+  the customer audience, tenant/identity isolation, internal-note
+  confidentiality, preferences and delivery retries; plus
+  `customer-portal` (75), `customer-email-auth` (63) and `conversations`.
 
 ## Soft-delete decisions
 

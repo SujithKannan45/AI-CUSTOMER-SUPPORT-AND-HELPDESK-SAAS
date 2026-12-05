@@ -5,7 +5,7 @@ agents, customers, tickets, real-time conversations, a knowledge base, and an AI
 agent that answers from the workspace's own documents — with human handoff when
 the evidence is insufficient.
 
-The implementation roadmap (27 stages: foundation → auth/tenancy → RBAC →
+The implementation roadmap (28 stages: foundation → auth/tenancy → RBAC →
 customers → tickets → conversations → real-time → knowledge base → documents →
 RAG → agent → escalations → notifications/email → search → analytics → the
 frontend design system and screens → the customer portal and customer
@@ -48,12 +48,16 @@ project's established convention.
 - **AI** — chunking and embeddings, retrieval over workspace knowledge, grounded
   answers with citations, abstention on insufficient evidence, and escalation to
   humans (manual + AI-triggered rules).
-- **Notifications & email** — in-app notification inbox and preferences, email
-  delivery rows with retries, dev `log` outbox and SMTP/SES adapters.
+- **Notifications & email** — a two-audience notification inbox (staff and
+  customers in one collection, discriminated by recipient type), unread counts,
+  read/read-all, per-user channel preferences, email delivery rows with bounded
+  retries, a dev `log` outbox and SMTP/SES adapters. Internal notes never notify
+  or email customers.
 - **Customer portal** — a second, independent identity (own JWT audience, cookie and
   routes): registration with email verification, sign-in gated on verification,
-  password recovery that revokes every customer session, and a portal showing only
-  the customer's own requests and public replies.
+  password recovery that revokes every customer session, a portal showing only the
+  customer's own requests and public replies, and a notification inbox with
+  preferences for public-reply notifications (in-app + email).
 - **Analytics** — workspace-scoped overview, ticket trends, resolution/first-reply
   durations, AI outcomes and a bounded CSV export (owner/admin).
 - **Frontend** — dashboard, customers, tickets, real-time inbox, knowledge base
@@ -127,6 +131,7 @@ Health endpoints: `GET /health` (liveness) and `GET /health/ready` (readiness,
 | `npm run verify:<module>` | Integration driver per module (auth, rbac, customers, tickets, conversations, kb, files, rag, agent, escalations, notifications, search, analytics, seed, models, workspaces) |
 | `npm run verify:customer-portal` | Customer portal identity/authorization driver (verification-first flow) |
 | `npm run verify:customer-email-auth` | Customer email verification, login gate, password recovery, session revocation and email-honesty driver |
+| `npm run verify:customer-notifications` | Customer/staff notification driver: fan-out, isolation, internal-note confidentiality, preferences, email + retries (91 checks) |
 | `npm run verify:seed` | Runs the seed against an isolated in-memory database |
 
 Each `verify:*` driver boots the real Express app against an ephemeral
@@ -141,7 +146,8 @@ Staff: `/login`, `/reset-password`, `/workspaces/select`, `/dashboard`,
 
 Customer portal (slug-addressed, no staff navigation):
 `/customer/:workspaceSlug/login`, `/register`, `/verify-email`, `/forgot-password`,
-`/reset-password`, `/dashboard`, `/tickets`, `/tickets/:ticketId`, `/profile`.
+`/reset-password`, `/dashboard`, `/tickets`, `/tickets/:ticketId`, `/notifications`,
+`/profile`.
 
 Settings, a standalone analytics page and an escalations page are **not**
 implemented; those capabilities exist as authenticated API surfaces.
@@ -169,6 +175,10 @@ implemented; those capabilities exist as authenticated API surfaces.
   store.
 - No Redis/BullMQ queue or worker: document processing is in-process, email
   retries require an externally scheduled `sweepEmailDeliveries()`.
+- Customer notifications cover public staff replies only (no status-change or
+  resolution notices) and are REST + refresh, not real-time. Provider bounce /
+  delivery webhooks are not implemented, so `SENT` means provider acceptance, not
+  inbox delivery.
 - Customer email verification and password recovery are implemented and tested
   against the development `log` mail adapter (see
   [`docs/customer-portal.md`](docs/customer-portal.md)). Real SMTP/SES delivery is

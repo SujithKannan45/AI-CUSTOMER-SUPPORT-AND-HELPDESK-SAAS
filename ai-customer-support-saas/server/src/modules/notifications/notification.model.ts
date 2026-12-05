@@ -1,6 +1,11 @@
 import { Schema, model } from 'mongoose';
 
-import { NOTIFICATION_ENTITY_TYPES, NOTIFICATION_TYPES, type NotificationDocument } from './notification.types.js';
+import {
+  NOTIFICATION_ENTITY_TYPES,
+  NOTIFICATION_RECIPIENT_TYPES,
+  STORED_NOTIFICATION_TYPES,
+  type NotificationDocument,
+} from './notification.types.js';
 
 /**
  * Notification persistence (Prompt 16).
@@ -8,12 +13,16 @@ import { NOTIFICATION_ENTITY_TYPES, NOTIFICATION_TYPES, type NotificationDocumen
  * Index strategy — every index leads with `workspaceId` (tenancy convention)
  * and earns its keep:
  * - `{ workspaceId, recipientId, createdAt: -1, _id: -1 }`: the inbox feed,
- *   newest-first, keyset-friendly (`_id` breaks createdAt ties).
+ *   newest-first, keyset-friendly (`_id` breaks createdAt ties). `recipientId`
+ *   is an ObjectId, so this prefix also serves the Prompt 28 CUSTOMER inbox
+ *   (`recipientType` narrows the already-indexed id — no extra index earns its
+ *   keep for a per-user feed).
  * - `{ workspaceId, recipientId, readAt }`: unread count and "unread only"
  *   filter; `readAt` is null for unread, so the count is an index count.
  * - `{ workspaceId, recipientId, eventKey }` UNIQUE: duplicate-prevention law.
  *   A duplicated/retried domain event cannot create a second inbox entry for
- *   the same recipient.
+ *   the same recipient. Customer events additionally prefix their event key
+ *   with `customer:`, so the two vocabularies share one index unambiguously.
  *
  * No soft delete: notifications are low-value, bounded rows. Archiving is
  * expressed by marking read; retention is a deploy-time TTL decision
@@ -26,14 +35,28 @@ const notificationSchema = new Schema<NotificationDocument>(
       ref: 'Workspace',
       required: [true, 'Workspace reference is required'],
     },
+    /**
+     * Which identity system the recipient belongs to (Prompt 28). Defaulted to
+     * USER so rows written before customer notifications existed remain valid;
+     * every query still filters on it, so a Customer id can never resolve a
+     * staff inbox entry.
+     */
+    recipientType: {
+      type: String,
+      enum: NOTIFICATION_RECIPIENT_TYPES,
+      default: 'USER',
+      required: true,
+    },
     recipientId: {
       type: Schema.Types.ObjectId,
-      ref: 'User',
+      // Polymorphic by `recipientType` (User or Customer). No `ref`: Mongoose
+      // `refPath` would need model names equal to the enum values, and nothing
+      // populates this field (each module resolves its own recipient).
       required: [true, 'Recipient is required'],
     },
     type: {
       type: String,
-      enum: NOTIFICATION_TYPES,
+      enum: STORED_NOTIFICATION_TYPES,
       required: true,
     },
     title: {

@@ -45,6 +45,7 @@
     "verify:seed": "tsx scripts/verify-seed.ts",
     "verify:customer-portal": "tsx scripts/verify-customer-portal.ts",
     "verify:customer-email-auth": "tsx scripts/verify-customer-email-auth.ts",
+    "verify:customer-notifications": "tsx scripts/verify-customer-notifications.ts",
     "verify:health": "tsx scripts/verify-health.ts"
   },
   "devDependencies": {

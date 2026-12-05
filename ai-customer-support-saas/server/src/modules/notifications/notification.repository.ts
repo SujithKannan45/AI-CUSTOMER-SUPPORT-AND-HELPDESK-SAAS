@@ -11,6 +11,7 @@ import type {
   NotificationDocument,
   NotificationEntityType,
   NotificationIntent,
+  NotificationRecipientType,
   NotificationType,
 } from './notification.types.js';
 
@@ -45,6 +46,7 @@ export async function createNotificationIfAbsent(
 ): Promise<CreateNotificationOutcome | null> {
   const filter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(workspaceId),
+    recipientType: intent.recipientType,
     recipientId: intent.recipientId,
     eventKey: intent.eventKey,
   };
@@ -56,6 +58,7 @@ export async function createNotificationIfAbsent(
   try {
     const notification = await NotificationModel.create({
       ...tenantFilter(workspaceId),
+      recipientType: intent.recipientType,
       recipientId: intent.recipientId,
       type: intent.type,
       title: intent.title,
@@ -76,6 +79,8 @@ export async function createNotificationIfAbsent(
 
 export interface ListNotificationsSpec {
   readonly workspaceId: Types.ObjectId;
+  /** USER (staff inbox) or CUSTOMER (portal inbox) — never both. */
+  readonly recipientType: NotificationRecipientType;
   readonly recipientId: Types.ObjectId;
   readonly page: number;
   readonly limit: number;
@@ -100,6 +105,7 @@ export async function listNotifications(
 ): Promise<ListNotificationsResult> {
   const filter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(spec.workspaceId),
+    recipientType: spec.recipientType,
     recipientId: spec.recipientId,
     ...(spec.unreadOnly ? { readAt: null } : {}),
     ...(spec.type !== undefined ? { type: spec.type } : {}),
@@ -137,9 +143,11 @@ export async function listNotifications(
 export async function countUnreadNotifications(
   workspaceId: Types.ObjectId,
   recipientId: Types.ObjectId,
+  recipientType: NotificationRecipientType = 'USER',
 ): Promise<number> {
   const filter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(workspaceId),
+    recipientType,
     recipientId,
     readAt: null,
   };
@@ -157,9 +165,11 @@ export async function markNotificationRead(
   workspaceId: Types.ObjectId,
   recipientId: Types.ObjectId,
   notificationId: Types.ObjectId,
+  recipientType: NotificationRecipientType = 'USER',
 ): Promise<NotificationDocument | null> {
   const filter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(workspaceId),
+    recipientType,
     recipientId,
     _id: notificationId,
     readAt: null,
@@ -176,6 +186,7 @@ export async function markNotificationRead(
   // Either already read (idempotent success) or not ours/missing (null).
   const existingFilter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(workspaceId),
+    recipientType,
     recipientId,
     _id: notificationId,
   };
@@ -187,9 +198,11 @@ export async function markNotificationRead(
 export async function markAllNotificationsRead(
   workspaceId: Types.ObjectId,
   recipientId: Types.ObjectId,
+  recipientType: NotificationRecipientType = 'USER',
 ): Promise<number> {
   const filter: FilterQuery<NotificationDocument> = {
     ...tenantFilter(workspaceId),
+    recipientType,
     recipientId,
     readAt: null,
   };

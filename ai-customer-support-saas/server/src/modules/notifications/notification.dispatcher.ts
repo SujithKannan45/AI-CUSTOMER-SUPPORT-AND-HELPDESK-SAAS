@@ -1,25 +1,35 @@
 import { Types } from 'mongoose';
 
 import { logger } from '../../core/logger/logger.js';
-import {
-  conversationEventBus,
-  type ConversationEvent,
-} from '../conversations/conversation.events.js';
+import { conversationEventBus, type ConversationEvent } from '../conversations/conversation.events.js';
+import { findCustomerInWorkspace } from '../customers/customer.repository.js';
 import { escalationEventBus, type EscalationEvent } from '../escalations/escalation.events.js';
 import { ticketEventBus, type TicketEvent } from '../tickets/ticket.events.js';
 
-import { deliverNotificationEmail } from './email/email-delivery.service.js';
+import {
+  deliverCustomerNotificationEmail,
+  deliverNotificationEmail,
+} from './email/email-delivery.service.js';
 import { getOrCreateNotificationPreferences } from './notification-preference.repository.js';
 import {
   mapConversationEvent,
   mapEscalationEvent,
   mapTicketEvent,
+  type MappedDispatch,
   type MappedNotification,
 } from './notification.mapping.js';
-import { decideChannels, resolvePreferenceValues } from './notification.preferences.js';
+import {
+  decideChannels,
+  decideCustomerChannels,
+  resolveCustomerPreferenceValues,
+  resolvePreferenceValues,
+} from './notification.preferences.js';
 import { publishNotification } from './notification.publisher.js';
 import { createNotificationIfAbsent } from './notification.repository.js';
-import type { NotificationDocument } from './notification.types.js';
+import type {
+  CustomerNotificationIntent,
+  NotificationDocument,
+} from './notification.types.js';
 
 /**
  * Notification dispatcher — the composition point between domain events and
@@ -37,6 +47,13 @@ import type { NotificationDocument } from './notification.types.js';
  * - `awaitNotificationDispatchIdle()` gives drivers (and a graceful-shutdown
  *   hook) a way to wait for the in-flight set; production code must not depend
  *   on it for correctness.
+ *
+ * Two audiences (Prompt 28):
+ * - STAFF (Prompt 16 behaviour, unchanged): per-user preference rows gate the
+ *   in-app entry and the email independently.
+ * - CUSTOMER: only a PUBLIC staff reply produces one. Customer preferences are
+ *   channel switches on the customer document; account-security mail never
+ *   passes through here and can never be muted.
  */
 
 /** In-flight dispatches — used ONLY for draining in tests/shutdown. */
@@ -57,16 +74,14 @@ function schedule(kind: string, work: () => Promise<void>): void {
   );
 }
 
-async function dispatchMapped(
-  workspaceId: string,
+async function dispatchStaff(
+  workspaceId: Types.ObjectId,
   mapped: MappedNotification,
 ): Promise<void> {
-  const workspaceObjectId = new Types.ObjectId(workspaceId);
-
   for (const recipientId of mapped.recipients) {
     try {
       const preferenceDocument = await getOrCreateNotificationPreferences(
-        workspaceObjectId,
+        workspaceId,
         recipientId,
       );
       const channels = decideChannels(mapped.type, resolvePreferenceValues(preferenceDocument));
@@ -76,6 +91,7 @@ async function dispatchMapped(
       if (channels.inApp) {
         const outcome = await createNotificationIfAbsent(
           {
+            recipientType: 'USER',
             recipientId,
             type: mapped.type,
             title: mapped.title,
@@ -84,7 +100,7 @@ async function dispatchMapped(
             entityId: mapped.entityId,
             eventKey: mapped.eventKey,
           },
-          workspaceObjectId,
+          workspaceId,
         );
         if (outcome !== null && outcome.created) {
           notification = outcome.notification;
@@ -95,7 +111,7 @@ async function dispatchMapped(
 
       if (channels.email) {
         await deliverNotificationEmail({
-          workspaceId: workspaceObjectId,
+          workspaceId,
           recipientId,
           notificationId: notification?._id ?? null,
           type: mapped.type,
@@ -115,6 +131,78 @@ async function dispatchMapped(
 }
 
 /**
+ * Customer audience dispatch.
+ *
+ * The recipient is re-read from the customers collection INSIDE the tenant, so
+ * a notification can only ever be created for a live customer of this
+ * workspace. Missing/archived customers are skipped without noise — there is
+ * nobody to notify and nothing to record.
+ */
+async function dispatchCustomer(
+  workspaceId: Types.ObjectId,
+  intent: CustomerNotificationIntent,
+): Promise<void> {
+  const customer = await findCustomerInWorkspace(workspaceId, intent.recipientId);
+  if (customer === null) {
+    logger.debug(
+      { customerId: intent.recipientId.toHexString(), type: intent.type },
+      'customer notification skipped — recipient is not a live customer',
+    );
+    return;
+  }
+
+  const channels = decideCustomerChannels(
+    intent.type,
+    resolveCustomerPreferenceValues(customer.notificationPreferences),
+  );
+  if (!channels.inApp && !channels.email) return;
+
+  let notification: NotificationDocument | null = null;
+  if (channels.inApp) {
+    const outcome = await createNotificationIfAbsent(
+      {
+        recipientType: 'CUSTOMER',
+        recipientId: intent.recipientId,
+        type: intent.type,
+        title: intent.title,
+        body: intent.body,
+        entityType: intent.entityType,
+        entityId: intent.entityId,
+        eventKey: intent.eventKey,
+      },
+      workspaceId,
+    );
+    if (outcome !== null && outcome.created) {
+      notification = outcome.notification;
+      publishNotification(outcome.notification);
+    }
+  }
+
+  if (channels.email) {
+    await deliverCustomerNotificationEmail({
+      workspaceId,
+      customerId: intent.recipientId,
+      notificationId: notification?._id ?? null,
+      to: customer.email ?? '',
+      type: intent.type,
+      eventKey: intent.eventKey,
+      title: intent.title,
+      body: intent.body,
+      linkPath: intent.linkPath,
+    });
+  }
+}
+
+async function dispatchMapped(
+  workspaceId: string,
+  mapped: MappedDispatch,
+): Promise<void> {
+  const workspaceObjectId = new Types.ObjectId(workspaceId);
+  if (mapped.staff !== null) await dispatchStaff(workspaceObjectId, mapped.staff);
+  if (mapped.customer !== null) await dispatchCustomer(workspaceObjectId, mapped.customer);
+}
+
+/**
  * Registers the event subscriptions. Idempotent — `createApp` may run several
  * times in one process (tests), and duplicate listeners would double-dispatch
  * (the unique index would collapse it, but the extra work is pointless).
@@ -127,14 +215,13 @@ export function registerNotificationDispatcher(): void {
     schedule('ticket', async () => {
       const mapped = await mapTicketEvent(event);
       if (mapped === null) return;
-      await dispatchMapped(event.workspaceId, mapped);
+      await dispatchMapped(event.workspaceId, { staff: mapped, customer: null });
     });
   });
 
   conversationEventBus.on('conversation', (event: ConversationEvent) => {
     schedule('conversation', async () => {
-      const mapped = mapConversationEvent(event);
-      if (mapped === null) return;
+      const mapped = await mapConversationEvent(event);
       await dispatchMapped(event.workspaceId, mapped);
     });
   });
@@ -143,7 +230,7 @@ export function registerNotificationDispatcher(): void {
     schedule('escalation', async () => {
       const mapped = await mapEscalationEvent(event);
       if (mapped === null) return;
-      await dispatchMapped(event.workspaceId, mapped);
+      await dispatchMapped(event.workspaceId, { staff: mapped, customer: null });
     });
   });
 }

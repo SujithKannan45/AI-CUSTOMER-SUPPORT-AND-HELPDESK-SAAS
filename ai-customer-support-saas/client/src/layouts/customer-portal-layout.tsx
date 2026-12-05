@@ -1,14 +1,16 @@
-import { useState, type JSX } from 'react';
-import { NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
-import { LayoutDashboard, LogOut, Ticket, UserRound } from 'lucide-react';
+import { useEffect, useState, type JSX } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Bell, LayoutDashboard, LogOut, Ticket, UserRound } from 'lucide-react';
 import { BrandMark } from '@/components/common/brand-mark';
 import { Button } from '@/components/ui/button';
 import {
   customerDashboardPath,
   customerLoginPath,
+  customerNotificationsPath,
   customerProfilePath,
   customerTicketsPath,
 } from '@/app/routes/route-paths';
+import { useCustomerNotificationStore } from '@/features/customer-portal/customer-notification.store';
 import { useCustomerSessionStore } from '@/features/customer-portal/customer-session.store';
 import { cn } from '@/utils/cn.util';
 import { ThemeToggle } from './components/theme-toggle';
@@ -17,8 +19,8 @@ import { ThemeToggle } from './components/theme-toggle';
  * Customer portal shell.
  *
  * A distinct product surface from the staff `AppLayout`: no workspace sidebar,
- * no admin navigation, no notification centre. It shows only what a customer
- * owns — their dashboard, their requests and their profile — plus the workspace
+ * no admin navigation. It shows only what a customer owns — their dashboard,
+ * their requests, their notifications and their profile — plus the workspace
  * they are contacting. Navigation is a horizontal tab row on every breakpoint,
  * which reads better than a drawer on phones.
  */
@@ -30,9 +32,31 @@ export function CustomerPortalLayout(): JSX.Element {
   const signOut = useCustomerSessionStore((state) => state.signOut);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
+  const location = useLocation();
+  const unreadCount = useCustomerNotificationStore((state) => state.unreadCount);
+  const refreshUnreadCount = useCustomerNotificationStore((state) => state.refresh);
+  const resetUnreadCount = useCustomerNotificationStore((state) => state.reset);
+
+  // Only a signed-in customer can read the count: firing it while the session is
+  // still being restored would send an unauthenticated request (and a 401) on
+  // every hard reload.
+  useEffect(() => {
+    if (customer === null) {
+      resetUnreadCount();
+      return;
+    }
+    void refreshUnreadCount(workspaceSlug);
+  }, [customer, workspaceSlug, location.pathname, refreshUnreadCount, resetUnreadCount]);
+
   const navItems = [
     { to: customerDashboardPath(workspaceSlug), label: 'Overview', icon: LayoutDashboard, end: true },
     { to: customerTicketsPath(workspaceSlug), label: 'Requests', icon: Ticket, end: false },
+    {
+      to: customerNotificationsPath(workspaceSlug),
+      label: 'Notifications',
+      icon: Bell,
+      end: false,
+    },
     { to: customerProfilePath(workspaceSlug), label: 'Profile', icon: UserRound, end: false },
   ] as const;
 
@@ -98,6 +122,14 @@ export function CustomerPortalLayout(): JSX.Element {
                 >
                   <Icon aria-hidden className="h-4 w-4" />
                   {label}
+                  {label === 'Notifications' && unreadCount !== null && unreadCount > 0 ? (
+                    <span
+                      aria-label={`${String(unreadCount)} unread`}
+                      className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-danger-foreground"
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  ) : null}
                 </NavLink>
               </li>
             ))}

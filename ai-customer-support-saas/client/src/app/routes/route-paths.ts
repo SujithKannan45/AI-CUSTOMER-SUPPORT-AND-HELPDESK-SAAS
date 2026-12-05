@@ -34,6 +34,8 @@ export const ROUTES = {
   customerDashboard: '/customer/:workspaceSlug/dashboard',
   customerTickets: '/customer/:workspaceSlug/tickets',
   customerTicketDetail: '/customer/:workspaceSlug/tickets/:ticketId',
+  /** Customer notification inbox (Prompt 28). */
+  customerNotifications: '/customer/:workspaceSlug/notifications',
   customerProfile: '/customer/:workspaceSlug/profile',
 } as const;
 
@@ -85,6 +87,10 @@ export function customerTicketsPath(workspaceSlug: string): string {
 
 export function customerTicketPath(workspaceSlug: string, ticketId: string): string {
   return `${customerTicketsPath(workspaceSlug)}/${encodeURIComponent(ticketId)}`;
+}
+
+export function customerNotificationsPath(workspaceSlug: string): string {
+  return `${portalBase(workspaceSlug)}/notifications`;
 }
 
 export function customerProfilePath(workspaceSlug: string): string {

@@ -2,11 +2,16 @@ import type { Types } from 'mongoose';
 
 import { env } from '../../../config/env.config.js';
 import { logger } from '../../../core/logger/logger.js';
+import { findCustomerInWorkspace } from '../../customers/customer.repository.js';
 import { findActiveUserContact } from '../../users/user.repository.js';
 import { findWorkspaceById } from '../../workspaces/workspace.repository.js';
 import {
+  isCustomerAuthEmailType,
+  isCustomerNotificationType,
   isNotificationType,
   type CustomerAuthEmailType,
+  type CustomerNotificationType,
+  type EmailDeliveryDocument,
   type EmailDeliveryStatus,
   type NotificationType,
 } from '../notification.types.js';
@@ -19,8 +24,12 @@ import {
   markEmailDeliveryUnsuccessful,
 } from './email-delivery.repository.js';
 import { resolveEmailProvider } from './email.factory.js';
-import { renderNotificationEmail } from './email.templates.js';
-import { EmailProviderError } from './email.types.js';
+import {
+  renderCustomerReplyEmail,
+  renderNotificationEmail,
+  type RenderedEmail,
+} from './email.templates.js';
+import { EmailProviderError, type EmailProvider } from './email.types.js';
 
 /**
  * Email delivery orchestration — the ONE place that decides "send, retry or
@@ -134,7 +143,7 @@ export async function attemptEmailDelivery(
   // Customer account-security mail is rendered at send time (the one-time
   // token is never persisted), so a retry could not rebuild its link. Such a
   // row is terminal: the customer requests a fresh link instead.
-  if (!isNotificationType(delivery.templateKey)) {
+  if (isCustomerAuthEmailType(delivery.templateKey)) {
     await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
       status: 'FAILED',
       errorCode: 'EMAIL_TEMPLATE_RETRY_UNSUPPORTED',
@@ -148,6 +157,45 @@ export async function attemptEmailDelivery(
     await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
       status: 'FAILED',
       errorCode: 'EMAIL_ATTEMPTS_EXHAUSTED',
+      nextAttemptAt: null,
+      provider: provider.name,
+    });
+    return 'FAILED';
+  }
+
+  if (isCustomerNotificationType(delivery.templateKey)) {
+    // CUSTOMER-facing reply email (Prompt 28): everything needed to re-render
+    // on retry is on the ledger (title, body, link) — no message read, so a
+    // retry can never pick up content that changed after the event.
+    const [customer, workspace] = await Promise.all([
+      findCustomerInWorkspace(workspaceId, delivery.recipientId),
+      findWorkspaceById(workspaceId),
+    ]);
+    if (customer === null || workspace === null) {
+      await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
+        status: 'FAILED',
+        errorCode:
+          customer === null ? 'EMAIL_RECIPIENT_UNAVAILABLE' : 'EMAIL_WORKSPACE_UNAVAILABLE',
+        nextAttemptAt: null,
+        provider: provider.name,
+      });
+      return 'FAILED';
+    }
+
+    const rendered = renderCustomerReplyEmail({
+      workspaceName: workspace.name,
+      recipientName: customer.name,
+      title: delivery.title,
+      body: delivery.body,
+      ticketUrl: delivery.linkPath ?? '',
+    });
+    return attemptSendRendered(workspaceId, delivery, provider, rendered);
+  }
+
+  if (!isNotificationType(delivery.templateKey)) {
+    await markEmailDeliveryUnsuccessful(workspaceId, delivery._id, {
+      status: 'FAILED',
+      errorCode: 'EMAIL_TEMPLATE_UNSUPPORTED',
       nextAttemptAt: null,
       provider: provider.name,
     });
@@ -176,6 +224,19 @@ export async function attemptEmailDelivery(
     body: delivery.body,
   });
 
+  return attemptSendRendered(workspaceId, delivery, provider, rendered);
+}
+
+/**
+ * One provider attempt for an already-rendered message, with the SAME
+ * retry/backoff/ledger rules for staff and customer mail (one email system).
+ */
+async function attemptSendRendered(
+  workspaceId: Types.ObjectId,
+  delivery: EmailDeliveryDocument,
+  provider: EmailProvider,
+  rendered: RenderedEmail,
+): Promise<EmailDeliveryStatus> {
   try {
     const receipt = await provider.send({
       to: delivery.to,
@@ -338,6 +399,79 @@ export async function deliverCustomerAuthEmail(
     );
     return { queued: enqueued.created, status: 'FAILED', accepted: false };
   }
+}
+
+export interface CustomerNotificationEmailRequest {
+  readonly workspaceId: Types.ObjectId;
+  readonly customerId: Types.ObjectId;
+  /** In-app notification this email mirrors (null when in-app was muted). */
+  readonly notificationId: Types.ObjectId | null;
+  readonly to: string;
+  readonly type: CustomerNotificationType;
+  readonly eventKey: string;
+  /** Content-safe headline (ticket number + subject), also the email subject. */
+  readonly title: string;
+  /** Content-safe one-liner (agent display name + PUBLIC reply preview). */
+  readonly body: string;
+  /** Root-relative portal path; `CLIENT_URL` makes it absolute here. */
+  readonly linkPath: string;
+}
+
+/**
+ * Delivers ONE customer notification email through the SAME ledger and provider
+ * adapter as staff notification mail and account-security mail.
+ *
+ * Differences from staff delivery, all intentional:
+ * - the recipient is a Customer, so the ledger row is `recipientType:
+ *   CUSTOMER` and the address comes from the caller (the customer document
+ *   already loaded by the dispatcher), never a staff contact lookup;
+ * - the CTA link is built from `CLIENT_URL` and persisted, so a retry renders
+ *   the same ticket link — but only when it is an absolute http(s) URL (the
+ *   renderer drops anything else, so a misconfiguration cannot ship a
+ *   `javascript:` href);
+ * - retries follow the same bounded backoff, and NOTHING here throws into the
+ *   caller's business operation (the dispatcher records outcomes and moves on).
+ */
+export async function deliverCustomerNotificationEmail(
+  request: CustomerNotificationEmailRequest,
+): Promise<EmailDeliveryOutcome> {
+  if (!isNotificationEmailEnabled()) {
+    return { queued: false, status: null, accepted: false };
+  }
+  if (request.to.length === 0) {
+    logger.debug(
+      { customerId: request.customerId.toHexString(), type: request.type },
+      'customer notification email skipped — no address on record',
+    );
+    return { queued: false, status: null, accepted: false };
+  }
+
+  const absoluteLink = `${env.CLIENT_URL.replace(/\/+$/, '')}${request.linkPath}`;
+
+  const enqueued = await createEmailDeliveryIfAbsent({
+    workspaceId: request.workspaceId,
+    recipientType: 'CUSTOMER',
+    recipientId: request.customerId,
+    notificationId: request.notificationId,
+    to: request.to,
+    templateKey: request.type,
+    title: request.title,
+    body: request.body,
+    linkPath: absoluteLink,
+    eventKey: request.eventKey,
+    maxAttempts: env.NOTIFICATION_EMAIL_MAX_ATTEMPTS,
+  });
+  if (enqueued === null) {
+    return { queued: false, status: null, accepted: false };
+  }
+  // A row that already succeeded (or is already being attempted) must not be
+  // re-sent: the duplicate-email law applies to customer mail too.
+  if (!enqueued.created && enqueued.delivery.status !== 'RETRY_PENDING') {
+    return { queued: false, status: enqueued.delivery.status, accepted: false };
+  }
+
+  const status = await attemptEmailDelivery(request.workspaceId, enqueued.delivery._id);
+  return { queued: enqueued.created, status, accepted: status === 'SENT' };
 }
 
 /**

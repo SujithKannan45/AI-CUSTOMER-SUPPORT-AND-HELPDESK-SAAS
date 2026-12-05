@@ -625,11 +625,14 @@ async function main(): Promise<void> {
         (item) => item.type === 'conversation.public_message' && item.entityId === conversationId,
       );
       record('5.2 a PUBLIC staff reply notifies the ticket creator', messageNotification !== undefined);
+      // Prompt 28 changed this contract deliberately: a PUBLIC reply now carries
+      // a BOUNDED preview (it is not a private body), while INTERNAL notes still
+      // produce no notification at all (see 5.1 and verify-customer-notifications).
       record(
-        '5.3 the message notification carries no message body',
+        '5.3 the message notification carries only a bounded PUBLIC preview',
         messageNotification !== undefined &&
-          !messageNotification.body.includes('looking into this') &&
-          !messageNotification.title.includes('looking into this'),
+          messageNotification.body.includes('Public: we are looking into this now') &&
+          messageNotification.body.length <= 500,
       );
       record(
         '5.4 the sender is not notified about their own reply',
@@ -1056,11 +1059,14 @@ async function main(): Promise<void> {
       );
       const everyInboxQueryScoped = (await NotificationModel.countDocuments({ workspaceId: rivalWs })) === 0;
       record('11.2 the foreign workspace holds no notifications from this run', everyInboxQueryScoped);
+      // Prompt 28: PUBLIC replies now carry a bounded preview (see 5.3), so the
+      // law is stated on the content that must never appear: INTERNAL notes and
+      // free-text escalation notes.
       record(
-        '11.3 notifications never store message bodies or notes',
+        '11.3 notifications never store INTERNAL note or escalation note content',
         (await NotificationModel.find({ workspaceId: acmeWs }).lean()).every(
           (row) =>
-            !String(row.body).includes('looking into this') &&
+            !String(row.title).includes('customer is escalating quietly') &&
             !String(row.body).includes('customer is escalating quietly') &&
             !String(row.body).includes('please take over'),
         ),
