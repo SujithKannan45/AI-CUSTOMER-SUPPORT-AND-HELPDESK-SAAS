@@ -46,12 +46,24 @@ export const customerTicketService = {
     );
   },
 
-  /** POST …/tickets — opens a request for the authenticated customer. */
+  /**
+   * POST …/tickets — opens a request for the authenticated customer.
+   *
+   * `attachments` carries the ids of files this customer already staged via
+   * `POST …/attachments`; the server validates ownership, freshness and
+   * tenancy of every id before linking it.
+   */
   create(
     slug: string,
-    input: { subject: string; description: string },
+    input: { subject: string; description: string; attachments?: readonly string[] },
   ): Promise<CustomerTicketDetail> {
-    return customerHttpClient.post<CustomerTicketDetail>(portalPath(slug, '/tickets'), input);
+    return customerHttpClient.post<CustomerTicketDetail>(portalPath(slug, '/tickets'), {
+      subject: input.subject,
+      description: input.description,
+      ...(input.attachments !== undefined && input.attachments.length > 0
+        ? { attachments: [...input.attachments] }
+        : {}),
+    });
   },
 
   /** GET …/tickets/:ticketId — own ticket only (foreign ids are 404). */
@@ -74,8 +86,19 @@ export const customerTicketService = {
     );
   },
 
-  /** POST …/tickets/:ticketId/messages — always a PUBLIC reply. */
-  sendMessage(slug: string, ticketId: string, body: string): Promise<CustomerMessage> {
-    return customerHttpClient.post<CustomerMessage>(ticketPath(slug, ticketId, '/messages'), { body });
+  /**
+   * POST …/tickets/:ticketId/messages — always a PUBLIC reply. Attachment ids
+   * are staged uploads owned by this customer; visibility stays server-derived.
+   */
+  sendMessage(
+    slug: string,
+    ticketId: string,
+    body: string,
+    attachments: readonly string[] = [],
+  ): Promise<CustomerMessage> {
+    return customerHttpClient.post<CustomerMessage>(ticketPath(slug, ticketId, '/messages'), {
+      body,
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+    });
   },
 };

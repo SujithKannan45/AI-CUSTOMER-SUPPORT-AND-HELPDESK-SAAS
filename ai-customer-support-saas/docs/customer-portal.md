@@ -121,10 +121,13 @@ All paths are relative to `/api/v1/customer-portal/:workspaceSlug`.
 | `PATCH` | `/auth/profile` | customer | update `name` / `phone` only |
 | `GET` | `/dashboard` | customer | own counts + 5 recent tickets |
 | `GET` | `/tickets` | customer | own tickets; `page`, `limit`, `status`, `search` |
-| `POST` | `/tickets` | customer | create a request (`subject`, `description`) |
+| `POST` | `/tickets` | customer | create a request (`subject`, `description`, optional `attachments: [id]`) |
 | `GET` | `/tickets/:id` | customer | one own ticket |
 | `GET` | `/tickets/:id/messages` | customer | PUBLIC messages only, paginated |
-| `POST` | `/tickets/:id/messages` | customer | reply; forced `PUBLIC`, sender = customer |
+| `POST` | `/tickets/:id/messages` | customer | reply; forced `PUBLIC`, sender = customer; optional `attachments: [id]` |
+| `POST` | `/attachments` | customer | stage uploads (multipart field `files`, ≤5); returns safe metadata only |
+| `GET` | `/attachments/:attachmentId/download` | customer | reauthorized streamed download (own ticket, PUBLIC content only) |
+| `DELETE` | `/attachments/:attachmentId` | customer | discard a **staged** upload (409 once attached) |
 
 Response envelopes use the existing `sendSuccess` shape (`{ success, data, meta }`).
 Portal ticket/message payloads are the DTO itself (staff routes wrap in
@@ -464,11 +467,12 @@ Frontend tests live next to the code:
 | Templates, link generation, ledger rows, failure honesty | **Implemented**; rendering/lifecycle asserted by the driver |
 | Real SMTP/SES delivery | **Not verified** — requires provider credentials, a verified sender domain and an inbox check |
 | Customer notification inbox, preferences, reply email | **Implemented**; `verify:customer-notifications` (91/91) with the local adapter |
+| Customer ticket attachments (upload, view, download, discard) | **Implemented**; `verify:ticket-attachments` (87/87) against the local storage adapter |
+| S3 storage for attachments | **Not verified** — no credentials/bucket; the same `StorageService` seam is used (see §15) |
 | Async email queue/worker | **Not implemented** (no Redis/BullMQ); customer account emails are single-attempt by design, notification mail retries only via `sweepEmailDeliveries()` |
 
 ## 14. Known limitations
 
-- Customer attachments are not supported (the message API has no upload path).
 - Customers cannot reopen, close or cancel their own requests; the team manages the
   lifecycle.
 - Notifications cover public staff replies only: status changes, resolution and
@@ -483,3 +487,112 @@ Frontend tests live next to the code:
 - A staff-side customer search/impersonation of portal sessions does not exist; staff
   see customer-created tickets in the normal ticket list with the creator marked as a
   customer.
+
+## 15. Ticket attachments (Prompt 29)
+
+Customers attach files when opening a request and when replying. The feature extends the
+Prompt 12 file infrastructure — same `file_assets` collection, same `StorageService`
+seam, same `document.*` validation and download headers — and adds **no** second upload
+service, model or storage adapter.
+
+### Flow (staged upload → association)
+
+```
+POST /attachments (multipart `files`, ≤5)      → staged rows (ticketId/messageId null,
+                                                 uploadedByType CUSTOMER, created COMPLETED/SKIPPED)
+POST /tickets            { attachments: [id] } → create ticket → claim rows (one scoped updateMany)
+POST /tickets/:id/messages { attachments: [id] } → claim rows → create message → stamp messageId
+GET  /attachments/:id/download                 → reauthorize → stream bytes
+DELETE /attachments/:id                        → staged only (409 once attached)
+```
+
+Why staged uploads: the existing library already uploads bytes first and stores metadata
+afterwards, the portal client needs a bounded multipart request separate from JSON ticket
+payloads, and it keeps ticket/reply creation fast and retryable. The ticket and message
+bodies carry **ids only** — a client can never inject a filename, MIME type, size or
+storage key.
+
+### Staged-upload rules
+
+- A staged row is owned by `(workspaceId, uploadedByType: CUSTOMER, uploadedById: customer)`
+  and is inert: it is not listable, not downloadable and not claimable by anyone else.
+- Staged rows expire **24 h** after upload (`ATTACHMENT_STAGED_TTL_MS`). The claim filter
+  includes `createdAt >= now - TTL`, so an expired upload is refused with a validation
+  error and the customer is told to upload again.
+- Claiming is one `updateMany` scoped by `_id in ids`, `workspaceId`, `ticketId: null`,
+  the owner triple and the TTL window, so it is idempotent-safe: a duplicate submission or
+  a lost race modifies fewer rows than requested and the request fails cleanly instead of
+  double-attaching.
+- No MongoDB transactions are used. Compensation is explicit and idempotent:
+  ticket creation failure purges the claimed files (byte + metadata) and archives the
+  ticket; message creation failure releases the claims back to staged so the customer can
+  retry; the `messageId` stamp is best-effort (a failure logs a warning and leaves the
+  files attached to the ticket, never unreachable).
+
+### Validation policy (customer-specific, narrower than the library)
+
+| Rule | Value |
+| --- | --- |
+| Allowed types | PDF, PNG, JPEG, TXT, CSV, DOCX (`CUSTOMER_ATTACHMENT_MEDIA_TYPES`) |
+| Content detection | magic bytes on the stored buffer; the browser `Content-Type` is never trusted |
+| Extension | checked independently and must agree with the detected type |
+| Filenames | sanitized (path separators, control chars, double extensions); the stored key is server-generated |
+| Size | `FILE_UPLOAD_MAX_BYTES` (default 10 MB) per file |
+| Count | ≤5 attachments per ticket/reply, ≤5 files per multipart request |
+| Rejected | executables, scripts, HTML, SVG, archives, empty files, mismatched type/extension, binary payloads posing as `.txt`, malformed multipart |
+| Errors | `415` unsupported type, `422` capacity/ownership, `400` malformed body — messages never echo server paths |
+
+Limits are defined once in `server/src/modules/documents/document.types.ts` and mirrored
+for UI copy in `client/src/features/customer-portal/types.ts`; the server is authoritative.
+
+### Authorization
+
+| Actor | Allowed |
+| --- | --- |
+| Customer | list/download attachments of **own** tickets; download a message attachment only when the stored message `visibility === 'PUBLIC'`; discard own **staged** uploads |
+| Customer (denied) | other customers' attachments (404, indistinguishable from “missing”), other workspaces (404), internal-note or staff-only files (404), claiming someone else's staged upload (422), guessing ids (404) |
+| Staff | list/download the attachments of a ticket in **their** workspace (`GET /workspaces/:id/tickets/:ticketId/attachments`, `GET /workspaces/:id/attachments/:attachmentId/download`), gated by the existing `document.view` permission |
+| Staff (denied) | another workspace's attachments (404 via tenant filter) |
+
+Every download re-reads the row and re-checks ownership, tenancy and (for customers) the
+message visibility at request time — the frontend never decides access. Bytes are streamed
+by the backend with `Content-Disposition: attachment` and `X-Content-Type-Options:
+nosniff`; there are no public or signed URLs, and storage keys never leave the server.
+
+### Lifecycle and cleanup
+
+- Staged → attached is a claim; attached files are never deleted by the customer path
+  (409) and are only removed by confirmed document deletion or workspace teardown.
+- Failed ticket/message creation compensates as described above; every purge is
+  idempotent and checks the row is still unattached before deleting bytes.
+- A staged row that is never claimed stays inert and unreachable. Its **bytes** are only
+  reclaimed by a periodic purge (the existing sweeper); there is no new background worker
+  and no in-process timer, so production needs the documented external scheduler.
+
+### Staff surfaces
+
+- Ticket attachments appear as a “Files submitted with TKT-######” strip in the inbox
+  conversation panel and per message inside the thread; both stream through the staff
+  attachment endpoint.
+- Attachments are **not** knowledge documents: the library lists only `ticketId: null`
+  rows, and document get/download/reprocess/delete resolve only library documents, so
+  attachment bytes are never extracted, indexed or served through the document API.
+
+### Storage status
+
+Verified end-to-end against the **local** adapter (files written under `STORAGE_DATA_DIR`,
+outside any static-served directory, and unreachable by URL). S3 is **not verified**: no
+credentials or bucket were available. The adapter is unchanged and remains compatible —
+a real deployment needs `STORAGE_PROVIDER=s3`, `AWS_REGION`, `AWS_S3_BUCKET`,
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (or an instance role) and a **private** bucket
+with `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the prefix. Attachments then
+flow through the same streaming download path; no public bucket or signed URL is required.
+
+### Tests
+
+- `scripts/verify-ticket-attachments.ts` (`npm run verify:ticket-attachments`) — 87
+  checks: upload success/validation matrix, staged ownership, claim idempotency,
+  compensation, cross-customer/cross-workspace isolation, internal-note confidentiality,
+  RBAC, response headers, static-path probing, library isolation and staff regressions.
+- Client: `attachment-picker.test.tsx`, `attachment-list.test.tsx`,
+  `message-list.test.tsx`, `customer-ticket-detail.page.test.tsx`.

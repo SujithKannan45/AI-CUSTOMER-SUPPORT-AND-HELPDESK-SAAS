@@ -7,11 +7,14 @@ import { Badge } from '@/components/ui/badge';
 import { ButtonLink } from '@/components/ui/button';
 import { Card, CardBody, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { AttachmentList } from '@/features/shared/attachment-list';
+import { downloadBlob } from '@/utils/download.util';
 import { customerTicketsPath } from '@/app/routes/route-paths';
 import { useToast } from '@/hooks/use-toast';
 import { TICKET_STATUS_LABELS, TICKET_STATUS_TONES } from '@/features/tickets/labels';
 import { ReplyComposer } from '@/features/customer-portal/components/reply-composer';
 import { TicketThread } from '@/features/customer-portal/components/ticket-thread';
+import { customerAttachmentService } from '@/features/customer-portal/attachment.service';
 import { customerTicketService } from '@/features/customer-portal/customer-ticket.service';
 import { useCustomerTicket } from '@/features/customer-portal/use-customer-ticket';
 import { formatDateTime } from '@/utils/format-date.util';
@@ -24,6 +27,12 @@ import { formatDateTime } from '@/utils/format-date.util';
  * page renders as "not available" (indistinguishable from a missing ticket, by
  * design). There is no status/priority control here — customers do not manage
  * the ticket lifecycle.
+ *
+ * Attachments are shown in two places, both from data the server scoped to this
+ * customer: the files submitted with the request, and the files on each PUBLIC
+ * message. Downloads go through the authorized attachment route — the browser
+ * never receives a storage path, and a failed download is reported as a
+ * failure.
  */
 export function CustomerTicketDetailPage(): JSX.Element {
   const { workspaceSlug = '', ticketId } = useParams<{ workspaceSlug: string; ticketId: string }>();
@@ -118,6 +127,16 @@ export function CustomerTicketDetailPage(): JSX.Element {
               <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
                 {ticket.description}
               </p>
+              {ticket.attachments.length > 0 ? (
+                <AttachmentList
+                  attachments={ticket.attachments}
+                  className="mt-3 border-t border-border pt-3"
+                  onDownload={async (attachment) => {
+                    const blob = await customerAttachmentService.download(workspaceSlug, attachment);
+                    downloadBlob(blob, attachment.filename);
+                  }}
+                />
+              ) : null}
             </CardBody>
           </Card>
 
@@ -132,6 +151,7 @@ export function CustomerTicketDetailPage(): JSX.Element {
             </CardHeader>
             <CardBody className="space-y-3">
               <TicketThread
+                slug={workspaceSlug}
                 messages={detail.messages}
                 hasMore={detail.hasMore}
                 loadingMore={detail.loadingMore}
@@ -141,11 +161,13 @@ export function CustomerTicketDetailPage(): JSX.Element {
               />
               <div className="border-t border-border pt-3">
                 <ReplyComposer
-                  onSend={async (body) => {
+                  slug={workspaceSlug}
+                  onSend={async (body, attachmentIds) => {
                     const message = await customerTicketService.sendMessage(
                       workspaceSlug,
                       ticket.id,
                       body,
+                      attachmentIds,
                     );
                     detail.appendMessage(message);
                     toast({ title: 'Reply sent', description: 'The support team can see it now.', tone: 'success' });

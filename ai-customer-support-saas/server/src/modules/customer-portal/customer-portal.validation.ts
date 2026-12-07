@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { ATTACHMENT_MAX_FILES_PER_RESOURCE } from '../documents/document.types.js';
 import { TICKET_STATUSES, type TicketStatus } from '../tickets/ticket.types.js';
 
 import { customerPortalParamSchema } from './customer-auth.validation.js';
@@ -33,6 +34,24 @@ export interface CustomerTicketParams {
   ticketId: string;
 }
 
+/** `/attachments/:attachmentId` params (Prompt 29). */
+export const customerAttachmentParamSchema = customerPortalParamSchema
+  .extend({ attachmentId: objectIdSchema })
+  .strict();
+
+/**
+ * Staged-upload ids a customer may reference when creating/reopening content.
+ * Only IDS are accepted: filename, size, media type, storage key, owner, ticket
+ * and message are all server-composed from the staged row itself.
+ */
+const attachmentIdsSchema = z
+  .array(objectIdSchema)
+  .max(
+    ATTACHMENT_MAX_FILES_PER_RESOURCE,
+    `Attach at most ${ATTACHMENT_MAX_FILES_PER_RESOURCE} files`,
+  )
+  .optional();
+
 /** A customer opens a request: subject + description only (triage is staff-side). */
 export const customerCreateTicketSchema = z
   .object({
@@ -46,12 +65,15 @@ export const customerCreateTicketSchema = z
       .trim()
       .min(1, 'Description is required')
       .max(CUSTOMER_TICKET_DESCRIPTION_MAX),
+    /** Ids of this customer's own staged uploads (see POST …/attachments). */
+    attachments: attachmentIdsSchema,
   })
   .strict();
 
 export interface CustomerCreateTicketInput {
   subject: string;
   description: string;
+  attachments?: string[];
 }
 
 export const customerTicketListQuerySchema = z
@@ -103,9 +125,11 @@ export const customerCreateMessageSchema = z
       .trim()
       .min(1, 'Message body is required')
       .max(CUSTOMER_MESSAGE_MAX, `Message body must be at most ${CUSTOMER_MESSAGE_MAX} characters`),
+    attachments: attachmentIdsSchema,
   })
   .strict();
 
 export interface CustomerCreateMessageInput {
   body: string;
+  attachments?: string[];
 }

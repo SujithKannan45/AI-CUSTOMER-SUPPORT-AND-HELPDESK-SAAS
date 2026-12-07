@@ -135,7 +135,8 @@ export async function uploadDocumentFlow(
   return { document: toDocumentDto(created) };
 }
 
-function sniffFailure(code: SniffErrorCode, message: string): AppError {
+/** Shared by every upload surface (staff library + customer attachments). */
+export function sniffFailure(code: SniffErrorCode, message: string): AppError {
   if (code === 'FILENAME_REQUIRED' || code === 'EMPTY_FILE') {
     return AppError.validation(message);
   }

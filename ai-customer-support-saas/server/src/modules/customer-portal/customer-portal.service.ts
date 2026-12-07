@@ -14,8 +14,18 @@ import {
 import type { MessageDocument } from '../conversations/conversation.types.js';
 import { createMessageRecord, listMessages } from '../conversations/message.repository.js';
 import type { CustomerDocument } from '../customers/customer.types.js';
+import { toAttachmentDto, type AttachmentDto } from '../documents/attachment.dto.js';
+import {
+  attachToTicket,
+  messageAttachments,
+  releaseStaged,
+  requireStagedAttachments,
+  stampToMessage,
+  ticketAttachments,
+} from '../documents/attachment.service.js';
 import { publishTicketEvent, ticketEventKey } from '../tickets/ticket.events.js';
 import {
+  archiveTicketRecord,
   countTicketsByStatusForCustomer,
   createTicketRecord,
   findTicketInWorkspace,
@@ -90,6 +100,14 @@ const PUBLIC_TICKET_STATUSES = [
   'CLOSED',
 ] as const;
 
+/**
+ * Attachment ownership context — both values come from the authenticated portal
+ * request, never from a payload or URL.
+ */
+function attachmentContextOf(actor: PortalActor): { workspaceId: Types.ObjectId; customerId: Types.ObjectId } {
+  return { workspaceId: actor.workspace._id, customerId: actor.customer._id };
+}
+
 /** Loads a LIVE ticket that belongs to the authenticated customer, or 404s. */
 async function requireOwnedTicket(
   actor: PortalActor,
@@ -112,6 +130,14 @@ export async function createCustomerTicket(
   input: CustomerCreateTicketInput,
   request: Request | undefined,
 ): Promise<CustomerTicketDetailDto> {
+  // Validate the attachment claims BEFORE creating anything: a foreign, stale,
+  // already-used or unknown id must not consume a ticket number.
+  const attachmentContext = attachmentContextOf(actor);
+  const staged =
+    input.attachments !== undefined
+      ? await requireStagedAttachments(attachmentContext, input.attachments)
+      : [];
+
   const ticket = await createTicketRecord(actor.workspace._id, {
     customerId: actor.customer._id,
     subject: input.subject,
@@ -120,6 +146,19 @@ export async function createCustomerTicket(
     createdById: actor.customer._id,
     createdByType: 'CUSTOMER',
   });
+
+  if (staged.length > 0) {
+    try {
+      // Single scoped claim: ownership + staging + tenancy are repeated in the
+      // filter, so a lost race purges what landed and fails the request.
+      await attachToTicket(attachmentContext, staged, ticket._id);
+    } catch (error: unknown) {
+      // Compensate: the ticket was created without its files, so it must not
+      // stay live as a half-created request (its number is consumed either way).
+      await archiveTicketRecord(actor.workspace._id, ticket._id, new Date()).catch(() => null);
+      throw error;
+    }
+  }
 
   recordCustomerPortalAudit({
     action: CUSTOMER_PORTAL_AUDIT_ACTIONS.ticketCreated,
@@ -149,7 +188,8 @@ export async function createCustomerTicket(
     priority: ticket.priority,
   });
 
-  return toCustomerTicketDetailDto(ticket);
+  const attachments: AttachmentDto[] = staged.map(toAttachmentDto);
+  return toCustomerTicketDetailDto(ticket, attachments);
 }
 
 export async function listCustomerTickets(
@@ -181,7 +221,11 @@ export async function getCustomerTicket(
   actor: PortalActor,
   ticketId: string,
 ): Promise<CustomerTicketDetailDto> {
-  return toCustomerTicketDetailDto(await requireOwnedTicket(actor, ticketId));
+  const ticket = await requireOwnedTicket(actor, ticketId);
+  return toCustomerTicketDetailDto(
+    ticket,
+    await ticketAttachments(actor.workspace._id, ticket._id),
+  );
 }
 
 export async function getCustomerDashboard(actor: PortalActor): Promise<CustomerDashboardDto> {
@@ -277,9 +321,21 @@ export async function listCustomerMessages(
     publicOnly: true,
   });
 
-  const names = await resolveAuthorNames(result.items, actor.customer);
+  const [names, attachments] = await Promise.all([
+    resolveAuthorNames(result.items, actor.customer),
+    // Only ids of messages the query already proved PUBLIC are passed, so an
+    // internal note's attachments are never even fetched for a customer.
+    messageAttachments(
+      actor.workspace._id,
+      result.items.map((message) => message._id),
+    ),
+  ]);
   const items: CustomerMessageDto[] = result.items.map((message) =>
-    toCustomerMessageDto(message, authorNameFor(message, names, actor.customer)),
+    toCustomerMessageDto(
+      message,
+      authorNameFor(message, names, actor.customer),
+      attachments.get(message._id.toHexString()) ?? [],
+    ),
   );
 
   return {
@@ -299,6 +355,18 @@ export async function sendCustomerMessage(
 ): Promise<CustomerMessageDto> {
   const ticket = await requireOwnedTicket(actor, ticketId);
 
+  // Claims are validated and taken BEFORE the message exists, so a bad id fails
+  // a request that has created nothing. The message stamp afterwards is
+  // best-effort (a lost race leaves the files ticket-level, never unreachable).
+  const attachmentContext = attachmentContextOf(actor);
+  const staged =
+    input.attachments !== undefined
+      ? await requireStagedAttachments(attachmentContext, input.attachments)
+      : [];
+  if (staged.length > 0) {
+    await attachToTicket(attachmentContext, staged, ticket._id);
+  }
+
   let conversation = await findConversationByTicket(actor.workspace._id, ticket._id);
   let conversationCreated = false;
 
@@ -313,16 +381,28 @@ export async function sendCustomerMessage(
     conversationCreated = created.created;
   }
 
-  const message = await createMessageRecord(actor.workspace._id, {
-    workspaceId: actor.workspace._id,
-    conversationId: conversation._id,
-    ticketId: ticket._id,
-    // Sender identity and visibility are DERIVED server-side.
-    senderId: actor.customer._id,
-    senderType: 'CUSTOMER',
-    body: input.body,
-    visibility: 'PUBLIC',
-  });
+  let message: MessageDocument;
+  try {
+    message = await createMessageRecord(actor.workspace._id, {
+      workspaceId: actor.workspace._id,
+      conversationId: conversation._id,
+      ticketId: ticket._id,
+      // Sender identity and visibility are DERIVED server-side.
+      senderId: actor.customer._id,
+      senderType: 'CUSTOMER',
+      body: input.body,
+      visibility: 'PUBLIC',
+    });
+  } catch (error: unknown) {
+    // The message was never stored: give the files back to the staged state so
+    // the customer can retry the reply with the same upload.
+    await releaseStaged(attachmentContext, staged);
+    throw error;
+  }
+
+  if (staged.length > 0) {
+    await stampToMessage(attachmentContext, staged, ticket._id, message._id);
+  }
 
   // Advisory metadata (no transaction in this deployment): the message is the
   // authoritative record and the staff thread read self-heals any drift.
@@ -375,5 +455,5 @@ export async function sendCustomerMessage(
     eventKey: conversationMessageEventKey(message._id.toHexString()),
   });
 
-  return toCustomerMessageDto(message, actor.customer.name);
+  return toCustomerMessageDto(message, actor.customer.name, staged.map(toAttachmentDto));
 }

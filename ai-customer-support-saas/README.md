@@ -53,6 +53,11 @@ project's established convention.
   read/read-all, per-user channel preferences, email delivery rows with bounded
   retries, a dev `log` outbox and SMTP/SES adapters. Internal notes never notify
   or email customers.
+- **Ticket attachments** — customers attach PDF, PNG, JPEG, TXT, CSV or DOCX files when
+  opening a request or replying, in a staged-upload flow (own-staged-only, 24 h expiry,
+  claimed exactly once, tenant- and owner-scoped) with content-sniffed validation,
+  streamed downloads and internal-note confidentiality; staff read the same files per
+  ticket and inside conversations, and attachments never appear as knowledge documents.
 - **Customer portal** — a second, independent identity (own JWT audience, cookie and
   routes): registration with email verification, sign-in gated on verification,
   password recovery that revokes every customer session, a portal showing only the
@@ -132,6 +137,7 @@ Health endpoints: `GET /health` (liveness) and `GET /health/ready` (readiness,
 | `npm run verify:customer-portal` | Customer portal identity/authorization driver (verification-first flow) |
 | `npm run verify:customer-email-auth` | Customer email verification, login gate, password recovery, session revocation and email-honesty driver |
 | `npm run verify:customer-notifications` | Customer/staff notification driver: fan-out, isolation, internal-note confidentiality, preferences, email + retries (91 checks) |
+| `npm run verify:ticket-attachments` | Customer ticket attachment driver: staged upload, sniffed validation, ownership/tenant/RBAC boundaries, internal-note confidentiality, compensation, headers, staff surfaces (87 checks) |
 | `npm run verify:seed` | Runs the seed against an isolated in-memory database |
 
 Each `verify:*` driver boots the real Express app against an ephemeral
@@ -175,6 +181,12 @@ implemented; those capabilities exist as authenticated API surfaces.
   store.
 - No Redis/BullMQ queue or worker: document processing is in-process, email
   retries require an externally scheduled `sweepEmailDeliveries()`.
+- Ticket attachments are verified against the **local** storage adapter only. The S3
+  adapter keeps working through the same `StorageService` seam but has not been run
+  against a real bucket (no credentials here); see `docs/customer-portal.md` §15 for the
+  exact configuration still required. Staged uploads that are never attached are
+  rejected by the claim queries immediately and are only physically purged by the
+  existing sweeper, so an external scheduler is still needed for byte cleanup.
 - Customer notifications cover public staff replies only (no status-change or
   resolution notices) and are REST + refresh, not real-time. Provider bounce /
   delivery webhooks are not implemented, so `SENT` means provider acceptance, not

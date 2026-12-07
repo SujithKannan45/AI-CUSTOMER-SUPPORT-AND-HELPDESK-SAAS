@@ -29,6 +29,8 @@ export const CUSTOMER_PORTAL_AUDIT_ACTIONS = {
   ticketCreated: 'customer.ticket_created',
   messageSent: 'customer.message_sent',
   conversationStarted: 'customer.conversation_started',
+  attachmentUploaded: 'customer.attachment_uploaded',
+  attachmentDeleted: 'customer.attachment_deleted',
   notificationPreferencesUpdated: 'customer.notification_preferences_updated',
 } as const;
 
@@ -45,6 +47,7 @@ export interface CustomerPortalAuditInput {
     | 'ticket'
     | 'conversation'
     | 'message'
+    | 'attachment'
     | 'notification_preferences';
   readonly resourceId?: string;
   readonly metadata?: Record<string, unknown>;

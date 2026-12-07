@@ -16,12 +16,21 @@ export type MessageVisibility = (typeof MESSAGE_VISIBILITIES)[number];
 export const MESSAGE_SENDER_TYPES = ['AGENT', 'CUSTOMER'] as const;
 export type MessageSenderType = (typeof MESSAGE_SENDER_TYPES)[number];
 
-/** Prompt 12 reference structure — stored, but no API accepts uploads yet. */
-export interface MessageAttachmentRef {
-  readonly fileKey: string;
+/**
+ * Attachment metadata resolved by the file module (Prompt 29). Mirrors
+ * `server/src/modules/documents/attachment.dto.ts`: id, sanitized filename,
+ * media type, size, timestamp — never a storage key or provider.
+ */
+export interface AttachmentDto {
+  readonly id: string;
   readonly filename: string;
-  readonly sizeBytes?: number;
-  readonly mimeType?: string;
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+export interface TicketAttachmentListPayload {
+  readonly items: readonly AttachmentDto[];
 }
 
 export interface ConversationDto {
@@ -47,7 +56,7 @@ export interface MessageDto {
   readonly senderType: MessageSenderType;
   readonly body: string;
   readonly visibility: MessageVisibility;
-  readonly attachments: readonly MessageAttachmentRef[];
+  readonly attachments: readonly AttachmentDto[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }

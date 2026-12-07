@@ -1,8 +1,5 @@
-import { type NextFunction, type Request, type Response , Router } from 'express';
-import multer from 'multer';
+import { Router } from 'express';
 
-import { env } from '../../config/env.config.js';
-import { AppError } from '../../core/errors/app-error.js';
 import { createRateLimiter } from '../../core/middlewares/rate-limiter.middleware.js';
 import { validate } from '../../core/middlewares/validate.middleware.js';
 import { requireAuth } from '../auth/require-auth.middleware.js';
@@ -13,16 +10,21 @@ import { requireWorkspaceContext } from '../workspaces/require-workspace.middlew
 import {
   deleteDocumentController,
   downloadDocumentController,
+  downloadWorkspaceAttachmentController,
   getDocumentController,
   listDocumentsController,
+  listTicketAttachmentsController,
   reprocessDocumentController,
   uploadDocumentController,
 } from './document.controller.js';
 import {
+  attachmentParamSchema,
   documentParamSchema,
   listDocumentsQuerySchema,
+  ticketAttachmentParamSchema,
   uploadFieldsSchema,
 } from './document.validation.js';
+import { createMultipartUpload } from './multipart-upload.js';
 
 /**
  * Document/file routes — mounted at `/api/v1/workspaces/:workspaceId/files`.
@@ -56,50 +58,12 @@ const requireWorkspace = requireWorkspaceContext();
 const requireDocumentView = requirePermission(WORKSPACE_PERMISSIONS.viewDocuments);
 const requireDocumentManage = requirePermission(WORKSPACE_PERMISSIONS.manageDocuments);
 
-const uploadHandler = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: env.FILE_UPLOAD_MAX_BYTES,
-    files: 1,
-  },
-}).single('file');
-
-/** Translates multer's callback errors into the central error pipeline. */
-function multipartUpload(req: Request, res: Response, next: NextFunction): void {
-  uploadHandler(req, res, (error: unknown) => {
-    if (error !== null && error !== undefined) {
-      if (error instanceof multer.MulterError) {
-        switch (error.code) {
-          case 'LIMIT_FILE_SIZE':
-            next(
-              new AppError(`File exceeds the ${Math.floor(env.FILE_UPLOAD_MAX_BYTES / (1024 * 1024))} MB upload limit`, {
-                statusCode: 413,
-                code: 'FILE_TOO_LARGE',
-              }),
-            );
-            return;
-          case 'LIMIT_FILE_COUNT':
-          case 'LIMIT_UNEXPECTED_FILE':
-            next(AppError.validation('Send exactly one file under the "file" field'));
-            return;
-          default:
-            next(AppError.validation(`File upload rejected (${error.code})`));
-            return;
-        }
-      }
-      // Busboy (inside multer) surfaces a truncated/corrupt multipart body as
-      // a plain Error — that is a malformed REQUEST, not a server fault, so it
-      // maps to 422 instead of surfacing as a 500.
-      if (error instanceof Error && error.message === 'Unexpected end of form') {
-        next(AppError.validation('Malformed multipart body'));
-        return;
-      }
-      next(error as Error);
-      return;
-    }
-    next();
-  });
-}
+/** One file, field `file` — shared limits/error mapping (multipart-upload.ts). */
+const multipartUpload = createMultipartUpload({
+  field: 'file',
+  maxFiles: 1,
+  tooManyMessage: 'Send exactly one file under the "file" field',
+});
 
 export const documentRouter = Router({ mergeParams: true });
 
@@ -161,4 +125,31 @@ documentRouter.delete(
   requireWorkspace,
   requireDocumentManage,
   deleteDocumentController,
+);
+
+// ── Ticket attachments (Prompt 29, staff side) ──────────────────────────────
+//
+// Customer uploads are readable workspace material, so the SAME `document.view`
+// grant governs them: agents work the desk and must open what a customer sent.
+// There is deliberately NO staff upload endpoint here — sending files to
+// customers is not part of this prompt, and an unused write surface would be a
+// liability. Attachment writes on the customer side are owned by the portal
+// routes (customer token, own ticket only).
+
+documentRouter.get(
+  '/tickets/:ticketId/attachments',
+  requireAuth,
+  validate(ticketAttachmentParamSchema, 'params'),
+  requireWorkspace,
+  requireDocumentView,
+  listTicketAttachmentsController,
+);
+
+documentRouter.get(
+  '/attachments/:attachmentId/download',
+  requireAuth,
+  validate(attachmentParamSchema, 'params'),
+  requireWorkspace,
+  requireDocumentView,
+  downloadWorkspaceAttachmentController,
 );

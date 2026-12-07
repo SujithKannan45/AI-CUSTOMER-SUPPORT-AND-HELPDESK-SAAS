@@ -11,6 +11,7 @@ import {
   DOCUMENT_FILENAME_MAX,
   DOCUMENT_MEDIA_TYPES,
   DOCUMENT_STATUSES,
+  DOCUMENT_UPLOADER_TYPES,
   type DocumentFile,
 } from './document.types.js';
 
@@ -92,8 +93,26 @@ const documentSchema = new Schema<DocumentFile>(
     },
     uploadedById: {
       type: Schema.Types.ObjectId,
-      ref: 'User',
+      // Polymorphic by `uploadedByType`: a User id (staff library) or a
+      // Customer id (portal attachment). Deliberately no `ref` — same rule as
+      // `Ticket.createdById`; nothing populates this field.
       required: [true, 'Uploader reference is required'],
+    },
+    uploadedByType: {
+      type: String,
+      enum: DOCUMENT_UPLOADER_TYPES,
+      default: 'USER',
+      required: true,
+    },
+    ticketId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Ticket',
+      default: null,
+    },
+    messageId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null,
     },
     deletedAt: {
       type: Date,
@@ -154,6 +173,20 @@ documentSchema.index(
 documentSchema.index(
   { workspaceId: 1, checksumSha256: 1 },
   { name: 'idx_file_assets_by_checksum' },
+);
+// Prompt 29: ticket/message attachment reads (one bounded query per thread
+// page, one per ticket) and the staged-upload claim path (owner + unattached).
+documentSchema.index(
+  { workspaceId: 1, ticketId: 1, createdAt: -1 },
+  { name: 'idx_file_assets_by_ticket' },
+);
+documentSchema.index(
+  { workspaceId: 1, messageId: 1, createdAt: -1 },
+  { name: 'idx_file_assets_by_message' },
+);
+documentSchema.index(
+  { workspaceId: 1, uploadedByType: 1, uploadedById: 1, ticketId: 1, createdAt: -1 },
+  { name: 'idx_file_assets_by_uploader_and_ticket' },
 );
 
 export const DocumentFileModel = model<DocumentFile>('DocumentFile', documentSchema, 'file_assets');

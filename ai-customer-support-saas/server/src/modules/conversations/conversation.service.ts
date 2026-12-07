@@ -2,6 +2,8 @@ import { Types } from 'mongoose';
 
 import { AppError } from '../../core/errors/app-error.js';
 import { logger } from '../../core/logger/logger.js';
+import type { AttachmentDto } from '../documents/attachment.dto.js';
+import { messageAttachments } from '../documents/attachment.service.js';
 import {
   isWorkspacePrivilegedRole,
   roleHasPermission,
@@ -400,13 +402,32 @@ export async function listMessagesFlow(
   // authorized reader can trigger the idempotent repair.
   await repairConversationMetadata(workspaceId, conversation);
 
+  // ONE bounded read for the whole page's attachments (Prompt 29). The message
+  // visibility decision already happened in the query above, so an internal
+  // note's files are only resolved for readers allowed to see the note.
+  const attachments = await messageAttachments(
+    workspaceId,
+    result.items.map((doc) => doc._id),
+  );
+
   return {
-    items: result.items.map((doc) => toMessageDto(doc)),
+    items: result.items.map((doc) =>
+      toMessageDto(doc, attachments.get(doc._id.toHexString()) ?? []),
+    ),
     page: query.page,
     limit: query.limit,
     total: result.total,
     hasMore: result.hasMore,
   };
+}
+
+/** Attachments for a single message read (the same safe DTO as the thread). */
+async function attachmentsOfMessage(
+  workspaceId: Types.ObjectId,
+  messageId: Types.ObjectId,
+): Promise<readonly AttachmentDto[]> {
+  const map = await messageAttachments(workspaceId, [messageId]);
+  return map.get(messageId.toHexString()) ?? [];
 }
 
 export async function getMessageFlow(
@@ -424,7 +445,7 @@ export async function getMessageFlow(
   if (message === null) throw AppError.notFound(MESSAGE_NOT_FOUND);
 
   assertStaffVisibility(context.role, message.visibility);
-  return { message: toMessageDto(message) };
+  return { message: toMessageDto(message, await attachmentsOfMessage(workspaceId, message._id)) };
 }
 
 export async function editMessageFlow(
@@ -465,5 +486,7 @@ export async function editMessageFlow(
     },
   });
 
-  return { message: toMessageDto(edited) };
+  return {
+    message: toMessageDto(edited, await attachmentsOfMessage(workspaceId, edited._id)),
+  };
 }

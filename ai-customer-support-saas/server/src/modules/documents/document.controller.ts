@@ -1,9 +1,15 @@
-import type { Request, RequestHandler, Response } from 'express';
+import type { Request, RequestHandler } from 'express';
+import { Types } from 'mongoose';
 
 import { AppError } from '../../core/errors/app-error.js';
 import { asyncHandler, sendSuccess } from '../../core/http/api-response.js';
 import { resolveEffectiveRole } from '../rbac/require-permission.middleware.js';
 
+import { sendAttachmentBytes } from './attachment-headers.js';
+import {
+  getWorkspaceAttachmentDownload,
+  listTicketAttachmentsForWorkspace,
+} from './attachment.service.js';
 import type { DocumentRequestContext } from './document.dto.js';
 import {
   deleteDocumentFlow,
@@ -32,6 +38,8 @@ export interface DocumentValidatedRequest extends Request {
     readonly params?: {
       readonly workspaceId?: string;
       readonly fileId?: string;
+      readonly attachmentId?: string;
+      readonly ticketId?: string;
     };
   };
 }
@@ -49,25 +57,6 @@ function documentContextOf(req: DocumentValidatedRequest): DocumentRequestContex
 function paramsOf(req: DocumentValidatedRequest): { readonly workspaceId: string; readonly fileId: string } {
   const params = req.validated!.params!;
   return { workspaceId: params.workspaceId!, fileId: params.fileId! };
-}
-
-/**
- * `Content-Disposition` with an ASCII fallback plus RFC 5987 encoding, so
- * non-ASCII filenames survive the header without injection (quotes/backslashes
- * are neutralized).
- */
-function attachmentDisposition(filename: string): string {
-  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
-}
-
-function sendDownload(res: Response, payload: { readonly filename: string; readonly sizeBytes: number; readonly bytes: Buffer }): void {
-  res.setHeader('content-type', 'application/octet-stream');
-  res.setHeader('content-length', payload.sizeBytes);
-  res.setHeader('content-disposition', attachmentDisposition(payload.filename));
-  res.setHeader('x-content-type-options', 'nosniff');
-  res.setHeader('cache-control', 'no-store');
-  res.status(200).end(payload.bytes);
 }
 
 /** POST …/files — multipart upload (field name `file`). */
@@ -114,7 +103,9 @@ export const downloadDocumentController: RequestHandler = asyncHandler(async (re
   const r = req as DocumentValidatedRequest;
   const { fileId } = paramsOf(r);
   const payload = await getDocumentDownloadFlow(documentContextOf(r), fileId);
-  sendDownload(res, payload);
+  // Shared header law (attachment-headers.ts): octet-stream, attachment
+  // disposition, nosniff, no-store — identical for every download surface.
+  sendAttachmentBytes(res, payload);
 });
 
 /** POST …/files/:fileId/reprocess — re-arm extraction (202). */
@@ -122,6 +113,42 @@ export const reprocessDocumentController: RequestHandler = asyncHandler(async (r
   const r = req as DocumentValidatedRequest;
   const { fileId } = paramsOf(r);
   sendSuccess(res, 202, await reprocessDocumentFlow(documentContextOf(r), fileId), req);
+});
+
+// ── Ticket attachments (Prompt 29, staff side) ──────────────────────────────
+
+/**
+ * GET …/tickets/:ticketId/attachments — the files a customer submitted WITH the
+ * ticket (reply attachments ride along on their message DTOs). Workspace-scoped
+ * and gated by `document.view`, like every other file read.
+ */
+export const listTicketAttachmentsController: RequestHandler = asyncHandler(async (req, res) => {
+  const r = req as DocumentValidatedRequest;
+  const params = r.validated!.params!;
+  sendSuccess(
+    res,
+    200,
+    await listTicketAttachmentsForWorkspace(
+      new Types.ObjectId(r.workspace!.workspaceId),
+      new Types.ObjectId(params.ticketId!),
+    ),
+    req,
+  );
+});
+
+/**
+ * GET …/attachments/:attachmentId/download — authorized staff download of a
+ * customer attachment. Same shared headers as the file library; the workspace
+ * scope is composed by the repository, so a foreign id is a 404.
+ */
+export const downloadWorkspaceAttachmentController: RequestHandler = asyncHandler(async (req, res) => {
+  const r = req as DocumentValidatedRequest;
+  const params = r.validated!.params!;
+  const payload = await getWorkspaceAttachmentDownload(
+    new Types.ObjectId(r.workspace!.workspaceId),
+    params.attachmentId!,
+  );
+  sendAttachmentBytes(res, payload);
 });
 
 /** DELETE …/files/:fileId — purge bytes, soft-stamp metadata (200 with id). */

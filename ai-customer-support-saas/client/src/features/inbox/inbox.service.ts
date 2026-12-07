@@ -7,6 +7,7 @@ import type {
   MessageListPayload,
   MessageListQuery,
   MessageVisibility,
+  TicketAttachmentListPayload,
 } from './types';
 
 /**
@@ -109,6 +110,32 @@ export const inboxService = {
     return httpClient.post<MessageCreatedPayload>(
       conversationPath(workspaceId, conversationId, '/messages'),
       { body: input.body, visibility: input.visibility },
+    );
+  },
+
+  /**
+   * GET …/tickets/:ticketId/attachments — the files a customer submitted WITH
+   * the ticket. Reply attachments arrive on the message DTOs instead. Both are
+   * gated by `document.view`; the server scopes everything to the workspace.
+   */
+  listTicketAttachments(
+    workspaceId: string,
+    ticketId: string,
+    signal?: AbortSignal,
+  ): Promise<TicketAttachmentListPayload> {
+    return httpClient.get<TicketAttachmentListPayload>(
+      `${workspacePath(workspaceId)}/tickets/${encodeURIComponent(ticketId)}/attachments`,
+      signalOptions(signal),
+    );
+  },
+
+  /**
+   * GET …/attachments/:attachmentId/download — authorized bytes as a Blob.
+   * Failures throw, so the UI reports a real failure instead of a fake success.
+   */
+  downloadAttachment(workspaceId: string, attachmentId: string): Promise<Blob> {
+    return httpClient.download(
+      `${workspacePath(workspaceId)}/attachments/${encodeURIComponent(attachmentId)}/download`,
     );
   },
 };

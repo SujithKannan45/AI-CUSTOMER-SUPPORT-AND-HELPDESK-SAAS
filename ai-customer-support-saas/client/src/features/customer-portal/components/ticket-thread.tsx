@@ -4,11 +4,16 @@ import { MessagesSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/feedback/states';
 import { messageVariants } from '@/components/common/motion';
+import { AttachmentList } from '@/features/shared/attachment-list';
 import { cn } from '@/utils/cn.util';
+import { downloadBlob } from '@/utils/download.util';
 import { formatDateTime } from '@/utils/format-date.util';
+import { customerAttachmentService } from '../attachment.service';
 import type { CustomerMessage } from '../types';
 
 export interface TicketThreadProps {
+  /** Portal slug — used only to build the authorized download path. */
+  readonly slug: string;
   readonly messages: readonly CustomerMessage[];
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
@@ -28,6 +33,7 @@ export interface TicketThreadProps {
  * `prefers-reduced-motion`.
  */
 export function TicketThread({
+  slug,
   messages,
   hasMore,
   loadingMore,
@@ -99,6 +105,21 @@ export function TicketThread({
                     <time dateTime={message.createdAt}>{formatDateTime(message.createdAt)} UTC</time>
                   </div>
                   <p className="whitespace-pre-wrap break-words leading-6">{message.body}</p>
+
+                  {message.attachments.length > 0 ? (
+                    <AttachmentList
+                      attachments={message.attachments}
+                      tone={fromCustomer ? 'inverted' : 'default'}
+                      className={cn(
+                        'mt-2 border-t pt-2',
+                        fromCustomer ? 'border-primary-foreground/25' : 'border-border',
+                      )}
+                      onDownload={async (attachment) => {
+                        const blob = await customerAttachmentService.download(slug, attachment);
+                        downloadBlob(blob, attachment.filename);
+                      }}
+                    />
+                  ) : null}
                 </div>
               </motion.article>
             );

@@ -1,10 +1,8 @@
 import type { Types } from 'mongoose';
 
-import type {
-  ConversationDocument,
-  MessageDocument,
-  MessageAttachmentRef,
-} from './conversation.types.js';
+import type { AttachmentDto } from '../documents/attachment.dto.js';
+
+import type { ConversationDocument, MessageDocument } from './conversation.types.js';
 
 /**
  * Conversation module — public DTOs, service payloads and query objects
@@ -53,8 +51,11 @@ export interface MessageDto {
   readonly senderType: 'AGENT' | 'CUSTOMER';
   readonly body: string;
   readonly visibility: 'PUBLIC' | 'INTERNAL';
-  /** Prompt 12 reference structure only — never content, never uploads. */
-  readonly attachments: readonly MessageAttachmentRef[];
+  /**
+   * Attachments resolved from the file module (Prompt 29): safe metadata only,
+   * never a storage key. Empty for a message sent without files.
+   */
+  readonly attachments: readonly AttachmentDto[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -121,7 +122,10 @@ export function toConversationDto(doc: ConversationDocument): ConversationDto {
   };
 }
 
-export function toMessageDto(doc: MessageDocument): MessageDto {
+export function toMessageDto(
+  doc: MessageDocument,
+  attachments: readonly AttachmentDto[] = [],
+): MessageDto {
   return {
     id: doc._id.toHexString(),
     workspaceId: doc.workspaceId.toHexString(),
@@ -131,7 +135,9 @@ export function toMessageDto(doc: MessageDocument): MessageDto {
     senderType: doc.senderType,
     body: doc.body,
     visibility: doc.visibility,
-    attachments: [...doc.attachments],
+    // The legacy in-message reference array is NEVER exposed; attachments are
+    // resolved from the file module so no internal key can reach a client.
+    attachments: [...attachments],
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };

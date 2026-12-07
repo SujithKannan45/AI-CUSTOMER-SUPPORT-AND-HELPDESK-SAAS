@@ -4,12 +4,18 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { describeMutationError } from '@/features/shared/errors';
 import { cn } from '@/utils/cn.util';
-import { CUSTOMER_MESSAGE_MAX_LENGTH } from '../types';
+import { customerAttachmentService, discardStagedUploads } from '../attachment.service';
+import { CUSTOMER_MESSAGE_MAX_LENGTH, type TicketAttachment } from '../types';
 import { validateCustomerMessage } from '../validation';
+import { AttachmentPicker } from './attachment-picker';
 
 export interface ReplyComposerProps {
-  /** Parent performs the request and MUST throw on failure so the draft is kept. */
-  readonly onSend: (body: string) => Promise<void>;
+  readonly slug: string;
+  /**
+   * Parent performs the request and MUST throw on failure so the draft is kept.
+   * It receives the ids of the files this composer already staged.
+   */
+  readonly onSend: (body: string, attachmentIds: readonly string[]) => Promise<void>;
 }
 
 /**
@@ -18,10 +24,13 @@ export interface ReplyComposerProps {
  * There is no visibility control: portal replies are PUBLIC by definition and
  * the server forces that regardless of the payload. Duplicate submission is
  * blocked while a send is in flight; the draft is cleared only after the server
- * confirms, and a failed send keeps what was typed.
+ * confirms, and a failed send keeps what was typed AND the selected files (the
+ * staged uploads of the failed attempt are released first, so retrying never
+ * piles up invisible attachments).
  */
-export function ReplyComposer({ onSend }: ReplyComposerProps): JSX.Element {
+export function ReplyComposer({ slug, onSend }: ReplyComposerProps): JSX.Element {
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<readonly File[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -38,10 +47,19 @@ export function ReplyComposer({ onSend }: ReplyComposerProps): JSX.Element {
 
     setSending(true);
     setError(null);
+    let uploaded: readonly TicketAttachment[] = [];
     try {
-      await onSend(body.trim());
+      if (files.length > 0) {
+        uploaded = (await customerAttachmentService.upload(slug, files)).items;
+      }
+      await onSend(
+        body.trim(),
+        uploaded.map((attachment) => attachment.id),
+      );
       setBody('');
+      setFiles([]);
     } catch (caught) {
+      await discardStagedUploads(slug, uploaded);
       setError(
         describeMutationError(caught, {
           fallback: 'Your reply was not sent. Please try again.',
@@ -86,11 +104,21 @@ export function ReplyComposer({ onSend }: ReplyComposerProps): JSX.Element {
         )}
       />
 
+      <AttachmentPicker
+        files={files}
+        disabled={sending}
+        hint="Attach screenshots, logs or documents for this reply"
+        onChange={(next) => {
+          setFiles(next);
+        }}
+      />
+
       {error !== null ? <Alert tone="error">{error}</Alert> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p id="customer-reply-hint" className="text-xs text-muted">
           Visible to you and the support team · {body.length}/{CUSTOMER_MESSAGE_MAX_LENGTH}
+          {sending && files.length > 0 ? ' · Uploading attachments…' : ''}
         </p>
         <Button type="submit" size="sm" isLoading={sending} disabled={sending} rightIcon={<Send aria-hidden className="h-3.5 w-3.5" />}>
           Send reply

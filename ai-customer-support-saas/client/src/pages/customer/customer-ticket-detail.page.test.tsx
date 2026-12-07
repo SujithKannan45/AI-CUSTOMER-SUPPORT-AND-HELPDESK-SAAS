@@ -3,10 +3,23 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '@/app/providers/toast.provider';
+import { customerAttachmentService } from '@/features/customer-portal/attachment.service';
 import { customerTicketService } from '@/features/customer-portal/customer-ticket.service';
-import type { CustomerMessage, CustomerTicketDetail } from '@/features/customer-portal/types';
+import type {
+  CustomerMessage,
+  CustomerTicketDetail,
+  TicketAttachment,
+} from '@/features/customer-portal/types';
 import { HttpApiError } from '@/services/http-client.service';
 import { CustomerTicketDetailPage } from './customer-ticket-detail.page';
+
+const ATTACHMENT: TicketAttachment = {
+  id: 'attachment-1',
+  filename: 'january-invoice.pdf',
+  mediaType: 'application/pdf',
+  sizeBytes: 2048,
+  createdAt: '2026-03-01T09:01:00.000Z',
+};
 
 const TICKET: CustomerTicketDetail = {
   id: 'ticket-1',
@@ -14,6 +27,7 @@ const TICKET: CustomerTicketDetail = {
   subject: 'Invoice copy',
   status: 'OPEN',
   description: 'Please resend the January invoice.',
+  attachments: [ATTACHMENT],
   createdAt: '2026-03-01T09:00:00.000Z',
   updatedAt: '2026-03-02T09:00:00.000Z',
   resolvedAt: null,
@@ -25,6 +39,7 @@ const CUSTOMER_MESSAGE: CustomerMessage = {
   body: 'We are looking into it.',
   senderType: 'AGENT',
   authorName: 'Abe Agent',
+  attachments: [],
   createdAt: '2026-03-02T09:00:00.000Z',
 };
 
@@ -65,12 +80,22 @@ describe('CustomerTicketDetailPage', () => {
     expect(screen.getByText('Abe Agent')).toBeInTheDocument();
   });
 
+  it('shows the files submitted with the request (filename, type and size)', async () => {
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Invoice copy' });
+    expect(screen.getByText('january-invoice.pdf')).toBeInTheDocument();
+    expect(screen.getByText('PDF · 2.0 KB')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download january-invoice.pdf' })).toBeInTheDocument();
+  });
+
   it('sends a reply and shows it in the thread', async () => {
     const sendMessage = vi.spyOn(customerTicketService, 'sendMessage').mockResolvedValue({
       id: 'message-2',
       body: 'Thanks for the update.',
       senderType: 'CUSTOMER',
       authorName: 'Ivan Petrov',
+      attachments: [],
       createdAt: '2026-03-02T10:00:00.000Z',
     });
 
@@ -81,8 +106,39 @@ describe('CustomerTicketDetailPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /Send reply/i }));
 
     expect(await screen.findByText('Thanks for the update.')).toBeInTheDocument();
-    expect(sendMessage).toHaveBeenCalledWith('acme', 'ticket-1', 'Thanks for the update.');
+    expect(sendMessage).toHaveBeenCalledWith('acme', 'ticket-1', 'Thanks for the update.', []);
     expect(screen.getByText(/Visible to you and the support team/)).toBeInTheDocument();
+  });
+
+  it('uploads a selected reply file and sends its id with the message', async () => {
+    const upload = vi
+      .spyOn(customerAttachmentService, 'upload')
+      .mockResolvedValue({ items: [ATTACHMENT] });
+    const sendMessage = vi.spyOn(customerTicketService, 'sendMessage').mockResolvedValue({
+      id: 'message-3',
+      body: 'Screenshot attached.',
+      senderType: 'CUSTOMER',
+      authorName: 'Ivan Petrov',
+      attachments: [ATTACHMENT],
+      createdAt: '2026-03-02T11:00:00.000Z',
+    });
+
+    renderPage();
+
+    await screen.findByText('We are looking into it.');
+    await userEvent.type(screen.getByLabelText('Reply to the support team'), 'Screenshot attached.');
+    const file = new File(['proof'], 'screen.png', { type: 'image/png' });
+    await userEvent.upload(screen.getByLabelText(/^Attachments/), file);
+    await userEvent.click(screen.getByRole('button', { name: /Send reply/i }));
+
+    expect(await screen.findByText('Screenshot attached.')).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith('acme', [file]);
+    expect(sendMessage).toHaveBeenCalledWith('acme', 'ticket-1', 'Screenshot attached.', [
+      'attachment-1',
+    ]);
+    // The sent message's attachment is rendered from the server payload (the
+    // same file is also listed as a request-level attachment).
+    expect(screen.getAllByText('january-invoice.pdf').length).toBeGreaterThan(1);
   });
 
   it('does not send an empty reply', async () => {

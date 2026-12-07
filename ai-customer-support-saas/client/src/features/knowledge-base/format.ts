@@ -44,18 +44,5 @@ export function mediaLabel(mediaType: DocumentMediaType): string {
   return MEDIA_LABELS[mediaType];
 }
 
-/** `512 B`, `2.0 KB`, `3.4 MB` — binary units, one decimal below 10. */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-
-  const units = ['KB', 'MB', 'GB'] as const;
-  let value = bytes / 1024;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const digits = value >= 10 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unitIndex]}`;
-}
+/** `512 B`, `2.0 KB`, `3.4 MB` — one implementation for every file surface. */
+export { formatBytes } from '@/utils/format-bytes.util';

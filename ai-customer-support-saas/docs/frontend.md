@@ -1427,4 +1427,52 @@ nothing else in the shell changed:
   empty, error/retry, single read, mark-all, preference update, security-email
   copy, preference save failure and preference load failure.
 
-The suite is 343 tests across 55 files (`npm test`), all passing.
+The suite is 358 tests (`npm test`), all passing.
+
+## 22. Ticket attachment UI (Prompt 29)
+
+### Customer portal
+
+| Piece | Location | Responsibility |
+| --- | --- | --- |
+| `AttachmentPicker` | `features/customer-portal/components/attachment-picker.tsx` | File input + drag-and-drop, selected-file list with name/type/size, per-file remove, policy copy (`PDF, PNG, JPEG, TXT, CSV or DOCX · up to 10 MB each · up to 5 files`), `n/5` counter, inline validation |
+| `attachment-selection.ts` | `features/customer-portal/attachment-selection.ts` | Pure merge/validate rules (extension, empty, size ceiling, duplicates, count) — unit-tested without a DOM |
+| `attachment.service.ts` | `features/customer-portal/attachment.service.ts` | `FormData` upload, bounded `discardStagedUploads`, download |
+| `AttachmentList` | `features/shared/attachment-list.tsx` | Read-only display used by customer and staff surfaces: icon, safe filename, `PDF · 2.0 KB`, download button with per-file busy/error state |
+| `ReplyComposer` | `features/customer-portal/components/reply-composer.tsx` | Owns picker + text, sends `body` **plus** `attachmentIds`; the picker resets only after a successful send |
+| `NewRequestDialog` | `features/customer-portal/components/new-request-dialog.tsx` | Uploads staged files first, then submits the ticket with the returned ids; discarded if the ticket fails |
+
+- Uploads happen in one multipart request per submission (no fake progress bar: the state is
+  `idle → uploading → done/error`, because the platform `fetch` exposes no byte progress).
+  A disabled control prevents duplicate submissions.
+- Selecting an unsupported, empty or oversized file keeps the previous selection intact and
+  shows the exact reason (the same rules the server enforces).
+- The ticket detail page renders “Attachments” for the request itself and inside each
+  message; downloads stream through the authenticated endpoint and save via the shared
+  `downloadBlob` helper, with an inline error if the request fails.
+- Accessibility: the file input is labelled `Attachments`, the drop zone is keyboard
+  reachable, remove buttons carry `Remove <filename>` labels, and the list is a `<ul>` with
+  real text (no colour-only status).
+- Mobile: the picker and attachment rows wrap within the existing card; the portal has no
+  horizontal overflow at 390 px (verified).
+- Motion stays on the existing `PageTransition`/`messageVariants` setup; nothing new was
+  added to the entry bundle.
+
+### Staff
+
+- `use-ticket-attachments.ts` loads `GET /workspaces/:id/tickets/:ticketId/attachments`;
+  the conversation panel shows a “Files submitted with TKT-######” strip above the thread.
+- `MessageList` renders each message's `attachments` (server-resolved DTOs) through the same
+  shared `AttachmentList`, so staff and customers see identical, storage-key-free metadata.
+- `inbox.service.ts` gained `listTicketAttachments` and `downloadAttachment`; no new staff
+  upload path was introduced (staff still attach library files through the existing flows).
+
+### Tests
+
+- `attachment-picker.test.tsx` (9) — selection, multiple files, drag-and-drop, invalid
+  extension, oversized, empty, duplicate, remove, count ceiling.
+- `attachment-list.test.tsx` (4) — metadata rendering, download success, download failure,
+  empty state.
+- `message-list.test.tsx` (6) — message attachments, visibility labels, download wiring.
+- `customer-ticket-detail.page.test.tsx` — ticket-level attachment card, reply with
+  attachment, download failure.

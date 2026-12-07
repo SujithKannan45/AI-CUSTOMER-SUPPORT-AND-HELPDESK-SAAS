@@ -6,9 +6,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState, ErrorState } from '@/components/feedback/states';
 import { useToast } from '@/hooks/use-toast';
 import type { TicketDto } from '@/features/tickets/types';
+import { AttachmentList } from '@/features/shared/attachment-list';
+import { downloadBlob } from '@/utils/download.util';
 import { inboxService } from '../inbox.service';
 import type { MessageVisibility } from '../types';
 import { useConversationMessages } from '../use-conversation-messages';
+import { useTicketAttachments } from '../use-ticket-attachments';
 import { useTicketConversation } from '../use-ticket-conversation';
 import { ConversationHeader } from './conversation-header';
 import { MessageComposer } from './message-composer';
@@ -57,6 +60,10 @@ function MessageSkeleton(): JSX.Element {
  * conversation is created by `POST …/tickets/:id/conversations`, which the
  * server gates with `conversation.reply` and audits. Nothing is fabricated to
  * fill the panel.
+ *
+ * Customer attachments appear in two places, both re-authorized by the server on
+ * download: the files submitted with the ticket (this panel's header strip) and
+ * the files on each message (inside the thread).
  */
 export function ConversationPanel({
   workspaceId,
@@ -71,6 +78,7 @@ export function ConversationPanel({
   const thread = useTicketConversation(workspaceId, ticket.id);
   const conversationId = thread.conversation?.id ?? null;
   const messages = useConversationMessages(workspaceId, conversationId);
+  const attachments = useTicketAttachments(workspaceId, ticket.id);
   const { toast } = useToast();
 
   async function send(body: string, visibility: MessageVisibility): Promise<void> {
@@ -111,6 +119,19 @@ export function ConversationPanel({
         showBack={showBack}
         onBack={onBack}
       />
+
+      {attachments.attachments.length > 0 ? (
+        <div className="border-b border-border bg-surface-subtle px-3 py-2">
+          <AttachmentList
+            attachments={attachments.attachments}
+            label={`Files submitted with ${ticket.number}`}
+            onDownload={async (attachment) => {
+              const blob = await inboxService.downloadAttachment(workspaceId, attachment.id);
+              downloadBlob(blob, attachment.filename);
+            }}
+          />
+        </div>
+      ) : null}
 
       <div className="flex flex-1 flex-col overflow-y-auto">
         {thread.status === 'loading' ? (
@@ -208,6 +229,7 @@ export function ConversationPanel({
               <MessageSkeleton />
             ) : (
               <MessageList
+                workspaceId={workspaceId}
                 messages={messages.messages}
                 currentUserId={currentUserId}
                 hasEarlier={messages.hasEarlier}

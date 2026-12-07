@@ -1,27 +1,25 @@
 import { useEffect, useRef, type JSX } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Lock, MessagesSquare, Paperclip } from 'lucide-react';
+import { Lock, MessagesSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/feedback/states';
 import { messageVariants } from '@/components/common/motion';
+import { AttachmentList } from '@/features/shared/attachment-list';
 import { cn } from '@/utils/cn.util';
+import { downloadBlob } from '@/utils/download.util';
 import { formatDateTime } from '@/utils/format-date.util';
+import { inboxService } from '../inbox.service';
 import { senderLabel } from '../labels';
 import type { MessageDto } from '../types';
 
 export interface MessageListProps {
+  /** Workspace routing input for the authorized attachment download. */
+  readonly workspaceId: string;
   readonly messages: readonly MessageDto[];
   readonly currentUserId: string | null;
   readonly hasEarlier: boolean;
   readonly loadingEarlier: boolean;
   readonly onLoadEarlier: () => void;
-}
-
-function formatBytes(bytes: number | undefined): string | null {
-  if (bytes === undefined || bytes <= 0) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**
@@ -38,6 +36,7 @@ function formatBytes(bytes: number | undefined): string | null {
  * motion users get the same DOM without transforms.
  */
 export function MessageList({
+  workspaceId,
   messages,
   currentUserId,
   hasEarlier,
@@ -87,9 +86,6 @@ export function MessageList({
             const internal = message.visibility === 'INTERNAL';
             const fromAgent = message.senderType === 'AGENT';
             const own = currentUserId !== null && message.senderId === currentUserId;
-            const attachmentBytes = message.attachments
-              .map((attachment) => formatBytes(attachment.sizeBytes))
-              .filter((size): size is string => size !== null);
 
             return (
               <motion.article
@@ -136,17 +132,19 @@ export function MessageList({
                   <p className="whitespace-pre-wrap break-words leading-6">{message.body}</p>
 
                   {message.attachments.length > 0 ? (
-                    <ul className="mt-2 space-y-1 border-t border-border/40 pt-2 text-[11px]">
-                      {message.attachments.map((attachment, index) => (
-                        <li key={attachment.fileKey} className="flex items-center gap-1.5">
-                          <Paperclip aria-hidden className="h-3 w-3" />
-                          <span className="truncate">{attachment.filename}</span>
-                          {attachmentBytes[index] !== undefined ? (
-                            <span className="opacity-70">{attachmentBytes[index]}</span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
+                    <AttachmentList
+                      attachments={message.attachments}
+                      tone={internal || !fromAgent ? 'default' : 'inverted'}
+                      label={internal ? 'Internal attachments · staff only' : 'Attachments'}
+                      className={cn(
+                        'mt-2 border-t pt-2',
+                        internal || !fromAgent ? 'border-border' : 'border-primary-foreground/25',
+                      )}
+                      onDownload={async (attachment) => {
+                        const blob = await inboxService.downloadAttachment(workspaceId, attachment.id);
+                        downloadBlob(blob, attachment.filename);
+                      }}
+                    />
                   ) : null}
                 </div>
               </motion.article>

@@ -35,6 +35,7 @@
     "verify:conversations": "tsx scripts/verify-conversations.ts",
     "verify:kb": "tsx scripts/verify-knowledge-base.ts",
     "verify:files": "tsx scripts/verify-files.ts",
+    "verify:ticket-attachments": "tsx scripts/verify-ticket-attachments.ts",
     "verify:rag": "tsx scripts/verify-rag.ts",
     "verify:agent": "tsx scripts/verify-agent.ts",
     "verify:escalations": "tsx scripts/verify-escalations.ts",

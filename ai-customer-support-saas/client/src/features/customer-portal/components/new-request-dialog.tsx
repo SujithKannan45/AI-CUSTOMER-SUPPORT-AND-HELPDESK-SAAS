@@ -6,12 +6,15 @@ import { fieldDescribedBy } from '@/components/ui/field-ids';
 import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
 import { describeMutationError } from '@/features/shared/errors';
+import { customerAttachmentService, discardStagedUploads } from '../attachment.service';
 import { customerTicketService } from '../customer-ticket.service';
 import {
   CUSTOMER_TICKET_DESCRIPTION_MAX,
   CUSTOMER_TICKET_SUBJECT_MAX,
   type CustomerTicketDetail,
+  type TicketAttachment,
 } from '../types';
+import { AttachmentPicker } from './attachment-picker';
 import { hasFieldErrors, validateNewRequest, type NewRequestFieldErrors } from '../validation';
 
 const SUBJECT_ID = 'customer-new-request-subject';
@@ -25,9 +28,16 @@ export interface NewRequestDialogProps {
 }
 
 /**
- * Opens a support request. The only fields are subject and description — the
+ * Opens a support request.
+ *
+ * The only fields are subject, description and optional attachments — the
  * customer id, workspace, status and priority are derived server-side, and the
  * form cannot send anything else.
+ *
+ * Attachments are uploaded as STAGED files first (multipart, one request for
+ * the batch) and only their ids travel with the ticket. If the ticket create
+ * fails, the staged uploads from this attempt are released, so nothing is left
+ * orphaned; a failed release is harmless because a staged file is inert.
  */
 export function NewRequestDialog({
   open,
@@ -37,15 +47,17 @@ export function NewRequestDialog({
 }: NewRequestDialogProps): JSX.Element {
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
+  const [files, setFiles] = useState<readonly File[]>([]);
   const [errors, setErrors] = useState<NewRequestFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (open) return;
-    // A closed dialog never keeps a failed draft or its error visible.
+    // A closed dialog never keeps a failed draft, its files or its error visible.
     setSubject('');
     setDescription('');
+    setFiles([]);
     setErrors({});
     setFormError(null);
     setIsSubmitting(false);
@@ -60,13 +72,20 @@ export function NewRequestDialog({
     if (hasFieldErrors(nextErrors)) return;
 
     setIsSubmitting(true);
+    let uploaded: readonly TicketAttachment[] = [];
     try {
+      if (files.length > 0) {
+        uploaded = (await customerAttachmentService.upload(slug, files)).items;
+      }
       const ticket = await customerTicketService.create(slug, {
         subject: subject.trim(),
         description: description.trim(),
+        attachments: uploaded.map((attachment) => attachment.id),
       });
       onCreated(ticket);
     } catch (error) {
+      // The request was not created: release this attempt's staged files.
+      await discardStagedUploads(slug, uploaded);
       setFormError(
         describeMutationError(error, {
           fallback: 'Your request could not be submitted. Please try again.',
@@ -151,6 +170,22 @@ export function NewRequestDialog({
             placeholder="Include any steps, error messages or dates that help us understand the problem."
           />
         </Field>
+
+        <AttachmentPicker
+          files={files}
+          disabled={isSubmitting}
+          hint="Attach screenshots, logs or documents that help explain the problem"
+          onChange={(next) => {
+            setFiles(next);
+          }}
+        />
+
+        {isSubmitting && files.length > 0 ? (
+          <p role="status" aria-live="polite" className="text-xs text-muted">
+            Uploading {files.length} {files.length === 1 ? 'file' : 'files'}… the request is submitted
+            once the server confirms them.
+          </p>
+        ) : null}
       </form>
     </Modal>
   );

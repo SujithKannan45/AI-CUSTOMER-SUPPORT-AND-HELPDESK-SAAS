@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { validate } from '../../core/middlewares/validate.middleware.js';
 import { customerNotificationRouter } from '../notifications/customer-notification.routes.js';
 
+import { customerAttachmentRouter } from './customer-attachment.routes.js';
 import { portalInfoController } from './customer-auth.controller.js';
 import { customerAuthRouter } from './customer-auth.routes.js';
 import {
@@ -52,6 +53,9 @@ import { requireCustomerAuth, requirePortalWorkspace } from './require-customer-
  *   GET    /:workspaceSlug/tickets/:ticketId
  *   GET    /:workspaceSlug/tickets/:ticketId/messages
  *   POST   /:workspaceSlug/tickets/:ticketId/messages
+ *   POST   /:workspaceSlug/attachments                   (Prompt 29, multipart)
+ *   GET    /:workspaceSlug/attachments/:attachmentId/download
+ *   DELETE /:workspaceSlug/attachments/:attachmentId     (staged uploads only)
  *   GET    /:workspaceSlug/notifications                (Prompt 28)
  *   GET    /:workspaceSlug/notifications/unread-count
  *   GET    /:workspaceSlug/notifications/preferences
@@ -72,6 +76,10 @@ customerPortalRouter.use('/:workspaceSlug/auth', customerAuthRouter);
 // domain, two audiences) but are mounted here: they are part of the portal's
 // authenticated surface and reuse its workspace + customer gates.
 customerPortalRouter.use('/:workspaceSlug/notifications', customerNotificationRouter);
+
+// Ticket attachments (Prompt 29): staged uploads, authorized download and the
+// staged-only removal, all under the portal's own workspace + customer gates.
+customerPortalRouter.use('/:workspaceSlug/attachments', customerAttachmentRouter);
 
 customerPortalRouter.get(
   '/:workspaceSlug/dashboard',

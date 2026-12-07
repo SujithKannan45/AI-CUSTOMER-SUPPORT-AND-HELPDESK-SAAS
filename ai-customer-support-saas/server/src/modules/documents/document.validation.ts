@@ -38,6 +38,21 @@ export const workspaceParamSchema = z
   })
   .strict();
 
+/** Ticket attachment params (Prompt 29) — both ids must be 24-char hex. */
+export const ticketAttachmentParamSchema = z
+  .object({
+    workspaceId: objectIdSchema,
+    ticketId: objectIdSchema,
+  })
+  .strict();
+
+export const attachmentParamSchema = z
+  .object({
+    workspaceId: objectIdSchema,
+    attachmentId: objectIdSchema,
+  })
+  .strict();
+
 // ── Pagination / filters ─────────────────────────────────────────────────────
 
 export const listDocumentsQuerySchema = z

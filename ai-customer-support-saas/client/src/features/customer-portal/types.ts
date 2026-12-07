@@ -77,8 +77,45 @@ export interface CustomerTicketSummary {
   readonly closedAt: string | null;
 }
 
+/**
+ * Ticket attachments (Prompt 29). Mirrors
+ * `server/src/modules/documents/attachment.dto.ts` — id, sanitized filename,
+ * media type, size and timestamp ONLY. No storage key, provider, checksum or
+ * uploader identity ever reaches the browser.
+ */
+export type AttachmentMediaType =
+  | 'application/pdf'
+  | 'image/png'
+  | 'image/jpeg'
+  | 'text/plain'
+  | 'text/csv'
+  | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export interface TicketAttachment {
+  readonly id: string;
+  readonly filename: string;
+  readonly mediaType: AttachmentMediaType;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+/**
+ * Attachment policy — mirrors `ATTACHMENT_MAX_FILES_PER_RESOURCE` and
+ * `CUSTOMER_ATTACHMENT_MEDIA_TYPES` in `documents/document.types.ts`, and the
+ * `FILE_UPLOAD_MAX_BYTES` default. These are fast-feedback limits only: the
+ * server sniffs the real bytes and enforces the authoritative rules.
+ */
+export const ATTACHMENT_MAX_FILES = 5;
+export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const ATTACHMENT_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'txt', 'csv', 'docx'] as const;
+export const ATTACHMENT_ACCEPT = '.pdf,.png,.jpg,.jpeg,.txt,.csv,.docx';
+export const ATTACHMENT_POLICY_TEXT =
+  'PDF, PNG, JPEG, TXT, CSV or DOCX · up to 10 MB each · up to 5 files';
+
 export interface CustomerTicketDetail extends CustomerTicketSummary {
   readonly description: string;
+  /** Files submitted with the request itself. */
+  readonly attachments: readonly TicketAttachment[];
 }
 
 export interface CustomerTicketListPayload {
@@ -110,7 +147,13 @@ export interface CustomerMessage {
   readonly body: string;
   readonly senderType: CustomerMessageSender;
   readonly authorName: string;
+  /** Attachments on this (PUBLIC) message. */
+  readonly attachments: readonly TicketAttachment[];
   readonly createdAt: string;
+}
+
+export interface AttachmentUploadPayload {
+  readonly items: readonly TicketAttachment[];
 }
 
 export interface CustomerMessageListPayload {

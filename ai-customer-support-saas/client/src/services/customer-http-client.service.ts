@@ -16,11 +16,17 @@ import { HttpApiError } from './http-client.service';
  * price of two independent auth systems.
  */
 
-export type CustomerHttpMethod = 'GET' | 'POST' | 'PATCH';
+export type CustomerHttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export interface CustomerRequestOptions {
   readonly method?: CustomerHttpMethod;
   readonly body?: unknown;
+  /**
+   * Multipart payload (ticket attachments). Sent as-is so the browser composes
+   * the boundary itself; `body` is then ignored, exactly like the workspace
+   * client, so the two upload paths cannot drift.
+   */
+  readonly formData?: FormData;
   readonly signal?: AbortSignal;
   /** Skips the transparent refresh (login/register/logout/refresh themselves). */
   readonly skipAuthRefresh?: boolean;
@@ -95,9 +101,12 @@ function isSuccessEnvelope(body: unknown): body is { success: true; data: unknow
 }
 
 async function send(path: string, options: InternalOptions): Promise<Response> {
+  const isMultipart = options.formData !== undefined;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    // Never set a JSON content type for multipart: the boundary must come from
+    // the browser, and the server rejects a mislabelled body as malformed.
+    ...(options.body !== undefined && !isMultipart ? { 'Content-Type': 'application/json' } : {}),
     ...options.headers,
   };
 
@@ -115,6 +124,12 @@ async function send(path: string, options: InternalOptions): Promise<Response> {
     else options.signal.addEventListener('abort', onAbort, { once: true });
   }
 
+  const payload: BodyInit | undefined = isMultipart
+    ? options.formData
+    : options.body !== undefined
+      ? JSON.stringify(options.body)
+      : undefined;
+
   try {
     return await fetch(buildUrl(path), {
       method: options.method ?? 'GET',
@@ -122,7 +137,7 @@ async function send(path: string, options: InternalOptions): Promise<Response> {
       // Sends the HttpOnly portal refresh cookie on the same-origin path only.
       credentials: 'include',
       signal: controller.signal,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(payload !== undefined ? { body: payload } : {}),
     });
   } catch (cause) {
     if (options.signal?.aborted === true) throw cause;
@@ -233,8 +248,38 @@ export async function customerApiRequest<T>(
   return (isSuccessEnvelope(body) ? body.data : body) as T;
 }
 
+/**
+ * Authenticated binary download with the same single-flight refresh contract as
+ * `customerApiRequest`. Attachment routes answer `application/octet-stream`
+ * (never JSON), so the body is read as a Blob.
+ */
+export async function customerApiDownload(
+  path: string,
+  options: Omit<CustomerRequestOptions, 'method' | 'body' | 'formData'> = {},
+): Promise<Blob> {
+  const internal: InternalOptions = { ...options, method: 'GET' };
+  let response = await send(path, internal);
+
+  if (response.status === 401 && internal.skipAuthRefresh !== true && internal.hasRetried !== true) {
+    const refreshed = await ensureCustomerAccessToken();
+    if (refreshed) {
+      response = await send(path, { ...internal, hasRetried: true });
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearCustomerAccessToken();
+      notifyCustomerAuthFailure();
+    }
+    throw await toApiError(response);
+  }
+
+  return response.blob();
+}
+
 export const customerHttpClient = {
-  get<T>(path: string, options?: Omit<CustomerRequestOptions, 'method' | 'body'>): Promise<T> {
+  get<T>(path: string, options?: Omit<CustomerRequestOptions, 'method' | 'body' | 'formData'>): Promise<T> {
     return customerApiRequest<T>(path, { ...options, method: 'GET' });
   },
   post<T>(path: string, body?: unknown, options?: CustomerRequestOptions): Promise<T> {
@@ -244,11 +289,27 @@ export const customerHttpClient = {
       ...(body !== undefined ? { body } : {}),
     });
   },
+  postForm<T>(
+    path: string,
+    formData: FormData,
+    options?: Omit<CustomerRequestOptions, 'method' | 'body' | 'formData'>,
+  ): Promise<T> {
+    return customerApiRequest<T>(path, { ...options, method: 'POST', formData });
+  },
   patch<T>(path: string, body?: unknown, options?: CustomerRequestOptions): Promise<T> {
     return customerApiRequest<T>(path, {
       ...options,
       method: 'PATCH',
       ...(body !== undefined ? { body } : {}),
     });
+  },
+  delete<T>(path: string, options?: Omit<CustomerRequestOptions, 'method' | 'body' | 'formData'>): Promise<T> {
+    return customerApiRequest<T>(path, { ...options, method: 'DELETE' });
+  },
+  download(
+    path: string,
+    options?: Omit<CustomerRequestOptions, 'method' | 'body' | 'formData'>,
+  ): Promise<Blob> {
+    return customerApiDownload(path, options);
   },
 };

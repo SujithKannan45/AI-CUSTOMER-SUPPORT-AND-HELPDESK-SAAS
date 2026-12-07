@@ -1,5 +1,6 @@
 import type { MessageDocument } from '../conversations/conversation.types.js';
 import type { CustomerDocument } from '../customers/customer.types.js';
+import type { AttachmentDto } from '../documents/attachment.dto.js';
 import type { TicketDocument, TicketStatus } from '../tickets/ticket.types.js';
 import type { WorkspaceDocument } from '../workspaces/workspace.types.js';
 
@@ -74,6 +75,8 @@ export interface CustomerTicketSummaryDto {
 
 export interface CustomerTicketDetailDto extends CustomerTicketSummaryDto {
   readonly description: string;
+  /** Files submitted WITH the request (safe metadata only — no storage keys). */
+  readonly attachments: readonly AttachmentDto[];
 }
 
 export interface CustomerTicketListDto {
@@ -105,6 +108,8 @@ export interface CustomerMessageDto {
   readonly senderType: 'AGENT' | 'CUSTOMER';
   /** Staff display name for AGENT messages, the customer's own name otherwise. */
   readonly authorName: string;
+  /** Attachments on this message; the query guarantees it is a PUBLIC message. */
+  readonly attachments: readonly AttachmentDto[];
   readonly createdAt: string;
 }
 
@@ -148,22 +153,28 @@ export function toCustomerTicketSummaryDto(ticket: TicketDocument): CustomerTick
   };
 }
 
-export function toCustomerTicketDetailDto(ticket: TicketDocument): CustomerTicketDetailDto {
+export function toCustomerTicketDetailDto(
+  ticket: TicketDocument,
+  attachments: readonly AttachmentDto[] = [],
+): CustomerTicketDetailDto {
   return {
     ...toCustomerTicketSummaryDto(ticket),
     description: ticket.description,
+    attachments: [...attachments],
   };
 }
 
 export function toCustomerMessageDto(
   message: MessageDocument,
   authorName: string,
+  attachments: readonly AttachmentDto[] = [],
 ): CustomerMessageDto {
   return {
     id: message._id.toHexString(),
     body: message.body,
     senderType: message.senderType,
     authorName,
+    attachments: [...attachments],
     createdAt: message.createdAt.toISOString(),
   };
 }
