@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Building2, Inbox as InboxIcon, Info, Lock, RotateCw } from 'lucide-react';
 import { PageHeader } from '@/components/common/page-header';
 import { PageTransition } from '@/components/common/page-transition';
@@ -69,12 +70,22 @@ export function InboxPage(): JSX.Element {
   const workspaceId = workspace?.id ?? null;
   const userId = useSessionStore((state) => state.user?.id ?? null);
 
+  const location = useLocation();
+  /**
+   * A ticket page can hand the inbox a ticket id through router state
+   * (`TicketHeader`'s "Conversation" action). It is a routing HINT only: the
+   * row still has to exist in the authorized list read, so a foreign or stale
+   * id selects nothing — no extra request, no leaked existence.
+   */
+  const requestedTicketId = (location.state as { ticketId?: unknown } | null)?.ticketId;
+  const requestedId = typeof requestedTicketId === 'string' && requestedTicketId.length > 0 ? requestedTicketId : null;
+
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 300);
   const [status, setStatus] = useState<TicketStatus | ''>('');
   const [priority, setPriority] = useState<TicketPriority | ''>('');
   const [page, setPage] = useState(1);
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(requestedId);
   // Bumped when a conversation may have been created, so the workspace total
   // is re-read (conversations are created lazily, per ticket).
   const [activityToken, setActivityToken] = useState(0);
@@ -85,6 +96,12 @@ export function InboxPage(): JSX.Element {
     setSelectedTicketId(null);
     setPage(1);
   }, [workspaceId]);
+
+  // The inbox route does not remount when a ticket page links to it again, so
+  // the requested thread is applied whenever the handed-over id changes.
+  useEffect(() => {
+    if (requestedId !== null) setSelectedTicketId(requestedId);
+  }, [requestedId]);
 
   const list = useTickets({
     workspaceId,
@@ -282,11 +299,35 @@ export function InboxPage(): JSX.Element {
               aria-label="Conversation"
               className="hidden h-[calc(100dvh-12rem)] min-h-[24rem] items-center justify-center rounded-xl border border-border bg-surface lg:flex"
             >
-              <EmptyState
-                icon={<InboxIcon aria-hidden className="h-6 w-6" />}
-                title="Select a conversation"
-                message="Choose a conversation on the left to read its messages and reply."
-              />
+              {selectedTicketId !== null && list.data === null ? (
+                <div role="status" aria-live="polite" className="w-full space-y-3 px-6">
+                  <span className="sr-only">Loading the selected conversation…</span>
+                  <SkeletonTable rows={4} columns={2} />
+                </div>
+              ) : selectedTicketId !== null ? (
+                <EmptyState
+                  icon={<InboxIcon aria-hidden className="h-6 w-6" />}
+                  title="That ticket is not on this page"
+                  message="The ticket you came from is not in the current list, page or filters. Search for its number above, or open the default list."
+                  action={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedTicketId(null);
+                      }}
+                    >
+                      Show the default list
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={<InboxIcon aria-hidden className="h-6 w-6" />}
+                  title="Select a conversation"
+                  message="Choose a conversation on the left to read its messages and reply."
+                />
+              )}
             </section>
           ) : (
             <ConversationPanel

@@ -450,8 +450,9 @@ The existing `/dashboard` placeholder is now the real workspace dashboard:
 | `ResolutionPerformance` | `…/resolution-performance.tsx` | Backend duration and backlog metrics |
 | `DashboardLoadingState`, `DashboardForbiddenState` | `…/dashboard-states.tsx` | Skeleton and 403 surfaces (reuses `EmptyState`/`ErrorState` elsewhere) |
 
-The old `features/dashboard/components/api-status-card.tsx` still exists but is
-no longer rendered: the dashboard now shows product data, not a health probe.
+The Prompt 19 health-probe card (`features/dashboard/components/api-status-card.tsx`)
+was never rendered once the dashboard gained product data; the Prompt 30 audit
+removed the file (it had no importer and no test) rather than keeping dead UI.
 
 ### Analytics endpoints consumed
 
@@ -703,6 +704,14 @@ bundle free of an animation engine.
 The sidebar entry **Inbox** (`layouts/components/nav-items.ts`) replaced the
 disabled `/conversations` placeholder. Selection is page state (not a route
 parameter), cleared synchronously when the workspace changes.
+
+A staff ticket page can hand the inbox a thread: `TicketHeader`'s
+**Conversation** action links to `/inbox` with `state.ticketId`, and the page
+selects that ticket **only if the authorized list read returned it** — no extra
+request, no existence oracle for an id the API did not send. When the handed-over
+ticket is not in the current page/filters the panel says so and offers the
+default list instead of a blank selection. `ConversationHeader` already links
+back with **Ticket**, so the two records are reachable in both directions.
 
 ### Backend contract actually consumed
 
@@ -1067,7 +1076,7 @@ npm run test:watch --workspace client
 Configuration: `client/vitest.config.ts` (jsdom, React plugin, `@` alias,
 `src/test/setup.ts`). Tests live next to the code as `*.test.ts(x)`.
 
-Covered today (279 tests, 44 files):
+Covered today (362 tests, 57 files):
 
 - `Button` — label, variants, loading/disabled, click, keyboard activation.
 - `Modal` — portal/ARIA, focus in, Escape, close button, Tab containment.
@@ -1196,11 +1205,12 @@ actual Prompt 18 endpoints and real ticket records.
 
 ## 20. Known limitations
 
-- **Signup and email-verification screens are not implemented.** The backend
-  supports `POST /auth/register` and `POST /auth/verify-email`; no UI was built
-  because Prompt 20 scopes authentication UI to sign-in, session, sign-out and
-  workspace access. The verification link points at `/verify-email`, which does
-  not exist yet.
+- **Staff signup and staff email verification screens are not implemented.** The
+  backend supports `POST /auth/register` and `POST /auth/verify-email`; no staff
+  UI was built (Prompt 20 scoped authentication UI to sign-in, session, sign-out
+  and workspace access), and `/verify-email` does not exist for staff. The
+  **customer** portal does have registration and `/customer/:slug/verify-email`
+  (see §21).
 - **Workspace invitations/member management are backend-limited** — no invite
   endpoints exist, so no UI exists (see §9).
 - **Password-reset completion was not verified end-to-end in a browser**
@@ -1427,7 +1437,7 @@ nothing else in the shell changed:
   empty, error/retry, single read, mark-all, preference update, security-email
   copy, preference save failure and preference load failure.
 
-The suite is 358 tests (`npm test`), all passing.
+The suite is 362 tests (`npm test`), all passing.
 
 ## 22. Ticket attachment UI (Prompt 29)
 
@@ -1476,3 +1486,84 @@ The suite is 358 tests (`npm test`), all passing.
 - `message-list.test.tsx` (6) — message attachments, visibility labels, download wiring.
 - `customer-ticket-detail.page.test.tsx` — ticket-level attachment card, reply with
   attachment, download failure.
+
+## 23. Final audit and polish (Prompt 30)
+
+This pass changed no architecture, no service boundary and no dependency. What it
+fixed, and what it verified:
+
+- **Undefined utility removed.** The customer portal header used `z-header`, a
+  class that does not exist in the token layer (`global.css` defines `z-sticky`,
+  `z-drawer`, `z-modal`, `z-toast`, `z-tooltip`). It now uses `z-sticky`, so the
+  sticky header participates in the documented stacking order instead of
+  relying on DOM order.
+- **Reciprocal ticket ⇄ inbox navigation.** A staff member opening a ticket had
+  no path to its conversation (the conversation lives in the inbox). The ticket
+  header now offers **Conversation**, and the inbox opens the handed-over thread
+  when it is in the authorized list; when it is not, it says so explicitly.
+  Covered by two inbox tests and two ticket-detail tests.
+- **Dead code removed.** `features/dashboard/components/api-status-card.tsx` had
+  no importer and no test (the dashboard reads analytics, not a health probe).
+  The `features/dashboard/` directory is gone.
+- **Validation driver made runnable.** `scripts/verify-validation.ts` statically
+  imported the app, so it read `process.env` before it could set `PORT` and
+  failed at boot. It now sets a port and imports the server modules dynamically
+  (the pattern the other drivers use), and is exposed as
+  `npm run verify:validation`.
+- **Documentation corrected.** The customer portal is no longer described as
+  "not implemented", the test counts are the real ones (362 tests / 57 files),
+  the index script's collection count matches the registry (21) and the honest
+  external-dependency status lives in `docs/production-readiness.md` §14.
+- **Verified as-is (no change needed):** design tokens and spacing rhythm across
+  the portal pages, shared `Field`/`Alert`/`EmptyState`/`ErrorState` usage,
+  focus-visible rings, dialog focus trap and Escape handling, `aria-live`
+  loading/status announcements, reduced-motion handling in `TicketThread` and
+  `MessageList`, and the lazy route split (the portal pages, the inbox and the AI
+  playground are separate chunks; Framer Motion stays in the shared `motion`
+  chunk and is absent from the entry bundle).
+- **Bundle after the audit:** entry `437.26 kB` (`137.40 kB` gzip), `motion`
+  `127.40 kB` (`42.00 kB` gzip) loaded only by `/inbox` and `/ai`. Removing dead
+  code did not change the entry size (it was never imported).
+- **Not changed on purpose:** no new animation library, no React Query, no
+  optimistic UI, no client-side filtering, no new endpoint. The ticket detail
+  page still does not embed the conversation — duplicating the inbox thread was
+  rejected as unnecessary surface.
+
+### Browser verification performed for this audit
+
+Real stack (MongoDB 27777, API 8000, Vite 5173, seeded dev data), driven through
+the packaged browser:
+
+- **Customer** — registered a customer, verified through the dev outbox link,
+  signed in, loaded the dashboard, opened a request with a PNG + PDF, downloaded
+  a stored attachment (authorized `200`), replied with a TXT attachment (staged
+  `201`, message `201`), toggled an email preference (“Preferences saved.”),
+  updated the phone number (`PATCH … 200`), signed out and confirmed a protected
+  URL redirects to the portal login.
+- **Staff** — signed in, saw the customer-created ticket in the list with the
+  creator marked *Customer (self-service portal)*, used the new **Conversation**
+  action (thread opened, “Files submitted with TKT-000001” strip present),
+  downloaded the customer's PDF (`200`), sent a public reply, added an internal
+  note (labelled *Internal note · staff only*), and saw exactly two staff
+  notifications (new ticket, new customer reply).
+- **Confidentiality** — as the customer again: the public reply and its
+  attachment were visible, the internal note was absent, one unread notification
+  matched the reply only, and marking it read returned “You have no unread
+  notifications.”
+- **Responsive** — 360×760, 390×844, 768×1024, 1024×800 and 1440×900 on the
+  portal dashboard/requests/ticket detail/notifications/profile and the staff
+  tickets/ticket detail/inbox: `scrollWidth − clientWidth = 0` and no element
+  extending past the viewport at every size. The staff mobile drawer was
+  verified by state (open → scrim + `translate-x-0`, Escape → closed); its
+  animated geometry cannot be measured in a hidden background tab because CSS
+  transitions are frozen there.
+- **Accessibility (measured)** — every control on the portal ticket page has an
+  accessible name, decorative SVGs are `aria-hidden`, and the dialog exposes
+  `aria-modal`, a labelled title/description, moves focus inside and locks body
+  scroll, and Escape closes it (restoring the scroll lock). Tab traversal and
+  focus-ring rendering could not be exercised because key events are not
+  delivered to a hidden tab; the focus-visible utilities and the modal focus
+  trap are covered by the component tests instead.
+- **Not moved:** card titles remain `h3` under the page `h1` (valid HTML; the
+  heading-order best-practice nit would require changing the shared `CardTitle`
+  across every screen, which this audit deliberately avoided).

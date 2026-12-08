@@ -28,6 +28,7 @@
     "db:indexes": "tsx scripts/ensure-indexes.ts",
     "verify:models": "tsx scripts/verify-models.ts",
     "verify:workspaces": "tsx scripts/verify-workspaces.ts",
+    "verify:validation": "tsx scripts/verify-validation.ts",
     "verify:auth": "tsx scripts/verify-auth.ts",
     "verify:rbac": "tsx scripts/verify-rbac.ts",
     "verify:customers": "tsx scripts/verify-customers.ts",

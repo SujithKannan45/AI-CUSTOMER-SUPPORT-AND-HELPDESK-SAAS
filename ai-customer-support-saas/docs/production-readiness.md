@@ -31,10 +31,18 @@ claim about a service that has not been exercised.
 Two processes serve traffic: the API (`server/dist/server.js`) and the static
 SPA (nginx container or CloudFront). There is no separate worker process.
 
-Frontend routes: `/login`, `/reset-password`, `/workspaces/select`, `/dashboard`,
-`/customers`, `/tickets`, `/tickets/:id`, `/inbox`, `/knowledge-base`, `/ai`.
-Customer portal, settings and standalone escalations/analytics pages are not
-implemented; those capabilities exist as authenticated API surfaces.
+Staff routes: `/login`, `/reset-password`, `/workspaces/select`, `/dashboard`,
+`/customers`, `/customers/:id`, `/tickets`, `/tickets/:id`, `/inbox`,
+`/knowledge-base`, `/ai`.
+
+Customer portal routes (a separate, slug-addressed identity — Prompts 26–29):
+`/customer/:workspaceSlug/login`, `/register`, `/verify-email`, `/forgot-password`,
+`/reset-password`, `/dashboard`, `/tickets`, `/tickets/:ticketId`,
+`/notifications`, `/profile`.
+
+Settings and standalone analytics/escalations pages are not implemented; those
+capabilities exist as authenticated API surfaces. Escalations are created and
+managed through the API (manual and AI-triggered), not a page.
 
 ---
 
@@ -91,9 +99,12 @@ deployment (after migrations are not needed, before traffic shifts):
 MONGODB_URI="mongodb+srv://…" npm run db:indexes
 ```
 
-It calls `createIndexes()` for all 19 models — **it adds indexes and never drops
-any** — and prints the target host/database with credentials stripped. Verify
-the result in Atlas (Search Indexes are separate, see §6).
+It calls `createIndexes()` for every model in its registry — 21 collections at
+this revision, the last two being the customer-session and customer-token models
+— **it adds indexes and never drops any**, and prints the target host/database
+with credentials stripped. (The ticket number counter is a separate collection
+that creates its own unique index on first use.) Verify the result in Atlas
+(Search Indexes are separate, see §6).
 
 ### Connection behaviour
 
@@ -300,7 +311,7 @@ is returned in error bodies and on the response header.
 
 1. `npm ci` (lockfile-exact),
 2. `npm run typecheck`, `npm run lint`,
-3. `npm run test --workspace client` (Vitest, 279 tests),
+3. `npm run test --workspace client` (Vitest, 362 tests),
 4. `npm run build` (server `tsc` + client Vite),
 5. backend integration drivers against ephemeral MongoDB:
    `verify:health`, `verify:rbac`, `verify:analytics`.
@@ -315,7 +326,7 @@ service) after review. Never deploy from a branch without the CI job passing.
 
 ### Implemented and verified here
 
-- TypeScript, ESLint, 279 frontend tests and production builds (see §Final report).
+- TypeScript, ESLint, 362 frontend tests and production builds (see §Final report).
 - Auth: bcrypt cost 12, JWT access/refresh rotation with reuse detection, HttpOnly
   cookies, logout invalidation, 401/403/404 concealment.
 - Tenant isolation across customers, tickets, conversations, messages, KB,
@@ -325,7 +336,10 @@ service) after review. Never deploy from a branch without the CI job passing.
 - Helmet headers, strict CORS allow-list, global + per-route rate limits, 1 MB
   JSON body limit, Zod validation (`.strict()`), centralized opaque error handler.
 - File upload: size/extension/MIME/content checks, tenant-scoped download,
-  confirmed deletion.
+  confirmed deletion. Customer ticket attachments reuse the same collection and
+  `StorageService`: staged upload → owner/tenant/TTL-scoped claim → streamed,
+  re-authorized download, with internal-note confidentiality covered by
+  `verify:ticket-attachments` (87 checks).
 - Structured pino logs with redaction of auth headers, cookies, passwords, tokens.
 - Health/readiness endpoints incl. active database ping (verified).
 - Index-provisioning script for production (`npm run db:indexes`).
@@ -348,8 +362,11 @@ service) after review. Never deploy from a branch without the CI job passing.
 ### Not implemented
 
 - Redis/BullMQ queues, workers and schedulers (documented design only).
-- Customer-facing portal/authentication (agent API is staff-only by design).
+- A real-time transport for notifications or conversations (Socket.IO and
+  polling both absent; the inbox/customer feeds are REST + explicit refresh).
 - Settings, standalone analytics and escalations pages in the SPA.
+- Customer-initiated password change / email change inside the portal (only
+  forgot-password reset exists), customer self-service ticket closure.
 - Automated AWS deployment (Terraform/CDK), E2E browser suite, load tests.
 - Task-role-based S3 credentials (driver reads explicit env keys today).
 
@@ -358,3 +375,32 @@ service) after review. Never deploy from a branch without the CI job passing.
 - Real S3, SMTP/SES and OpenAI calls were never executed here.
 - The AI playground reports `RAG_VECTOR_SEARCH_NOT_CONFIGURED`; no successful
   grounded answer has been observed in this repository's environment.
+
+---
+
+## 14. Honest status of the remaining production work (Prompt 30 audit)
+
+Each item below was inspected in the source and, where possible, executed. The
+classification is deliberately conservative: "verified" means a real request
+against a real service, not a unit test with a mock.
+
+| # | Item | Status | Evidence / what is missing |
+| --- | --- | --- | --- |
+| 1 | MongoDB Atlas configuration and production index provisioning | **Implemented, not verified against Atlas** | `npm run db:indexes` is idempotent and covers 21 collections; it ran here against the in-memory/standalone MongoDB used by the drivers, never against an Atlas cluster. Atlas also needs the vector-search index (§6). |
+| 2 | Real SMTP/SES email delivery | **Implemented, not verified** | Both adapters exist behind one interface with a `log` outbox for development; every customer-auth and notification test uses `EMAIL_PROVIDER=log`. No message has been accepted by a real provider from this repository. |
+| 3 | Email bounce handling and provider webhooks | **Not implemented** | There is no webhook route, no SNS/SES event ingestion and no suppression list. `SENT` means the provider accepted the message; delivery/bounce/complaint states are persisted fields with no external source. |
+| 4 | S3 storage integration and real bucket | **Implemented, not verified** | `S3StorageService` is wired through `StorageService` with SSE-KMS, private keys and presigned/streamed downloads, and production boot refuses an incomplete S3 config. Ticket attachments were verified against the **local** driver only; no credentials or bucket were available here. |
+| 5 | External scheduling for email-delivery retries | **Partially implemented** | Delivery rows persist attempts/next-attempt/terminal FAILED and `sweepEmailDeliveries()` advances them, but nothing calls it on a schedule (no worker, no cron, no scheduled task). |
+| 6 | Cleanup scheduling for orphaned staged files | **Partially implemented** | Staged attachments expire after 24 h logically (claim queries reject them) and are purged by the existing storage sweeper; an external scheduler is still required to actually delete the bytes of never-claimed uploads. |
+| 7 | Shared rate-limit storage for multi-instance deployments | **Partially implemented** | Global and per-route limits use the in-memory store, which is correct for one API task. Multiple ECS tasks would each hold their own counters, so an abuse limit is per-instance until a shared store is added. |
+| 8 | Docker build and runtime verification | **Requires deployment configuration** | Multi-stage non-root Dockerfiles and the nginx config are reviewed but were never built or run here (Docker is unavailable in this environment). |
+| 9 | AWS deployment | **Not implemented** | §9 is a reference architecture; there is no Terraform/CDK, no ECS service, no ALB/ACM/DNS and no CI deploy job. |
+| 10 | Live AI/RAG with real provider and vector store | **Implemented, not verified** | Provider-agnostic adapters, chunking, embeddings and grounded answers exist; with no `OPENAI_API_KEY`/Atlas index the agent answers `503 RAG_VECTOR_SEARCH_NOT_CONFIGURED`. Only that path plus mock-provider behaviour is verified. |
+| 11 | Production end-to-end security and load testing | **Partially implemented** | Tenant isolation, RBAC, attachment confidentiality and session revocation are covered by 20+ HTTP drivers and browser checks; there is no load test, no penetration test, and no scan against a deployed environment. |
+| 12 | Real-time notification delivery | **Not implemented** | No Socket.IO server, no polling, no push. Customer and staff notification surfaces are REST reads with manual refresh (`features/inbox/realtime-status.ts` states this in the UI). |
+| 13 | Missing notification events (assignment, status change, resolution) | **Not implemented** | Customer notifications cover public staff replies only; staff notifications cover new tickets, customer replies and escalations. Assignment/status/resolution do not notify anyone by design in this release. |
+
+Two further limits worth stating plainly: Docker images were not built in this
+environment, and multi-collection writes are compensating rather than
+transactional (standalone MongoDB). Neither is a defect in the code; both are
+deployment work.

@@ -1,7 +1,7 @@
 import type { JSX } from 'react';
-import { CheckCircle2, RotateCcw } from 'lucide-react';
+import { CheckCircle2, MessagesSquare, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { Breadcrumbs } from '@/components/navigation/breadcrumbs';
 import { ROUTES } from '@/app/routes/route-paths';
 import { formatDateTime } from '@/utils/format-date.util';
@@ -64,31 +64,49 @@ export function TicketHeader({
           </p>
         </div>
 
-        {canModify ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {!resolved ? (
-              <Button
-                size="sm"
-                onClick={onResolve}
-                disabled={isBusy}
-                leftIcon={<CheckCircle2 aria-hidden className="h-3.5 w-3.5" />}
-              >
-                Resolve
-              </Button>
-            ) : null}
-            {canReopen ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onReopen}
-                isLoading={isBusy}
-                leftIcon={<RotateCcw aria-hidden className="h-3.5 w-3.5" />}
-              >
-                Reopen
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {/*
+            * The conversation itself lives in the inbox (one thread per ticket).
+            * This is the reciprocal link to `ConversationHeader`'s "Ticket"
+            * button: the ticket id travels as router state so the inbox opens
+            * that thread when it is on the loaded page, instead of dropping the
+            * agent on an unselected list.
+            */}
+          <ButtonLink
+            to={ROUTES.inbox}
+            state={{ ticketId: ticket.id }}
+            variant="outline"
+            size="sm"
+          >
+            <MessagesSquare aria-hidden className="h-3.5 w-3.5" />
+            Conversation
+          </ButtonLink>
+          {canModify ? (
+            <>
+              {!resolved ? (
+                <Button
+                  size="sm"
+                  onClick={onResolve}
+                  disabled={isBusy}
+                  leftIcon={<CheckCircle2 aria-hidden className="h-3.5 w-3.5" />}
+                >
+                  Resolve
+                </Button>
+              ) : null}
+              {canReopen ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onReopen}
+                  isLoading={isBusy}
+                  leftIcon={<RotateCcw aria-hidden className="h-3.5 w-3.5" />}
+                >
+                  Reopen
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
     </header>
   );

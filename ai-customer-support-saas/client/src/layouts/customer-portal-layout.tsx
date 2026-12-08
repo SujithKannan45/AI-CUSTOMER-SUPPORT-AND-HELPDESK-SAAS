@@ -80,7 +80,7 @@ export function CustomerPortalLayout(): JSX.Element {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-header border-b border-border bg-surface/95 backdrop-blur">
+      <header className="sticky top-0 z-sticky border-b border-border bg-surface/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <BrandMark subtitle={workspace?.name ?? 'Support portal'} />
 

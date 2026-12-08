@@ -470,6 +470,7 @@ Frontend tests live next to the code:
 | Customer ticket attachments (upload, view, download, discard) | **Implemented**; `verify:ticket-attachments` (87/87) against the local storage adapter |
 | S3 storage for attachments | **Not verified** — no credentials/bucket; the same `StorageService` seam is used (see §15) |
 | Async email queue/worker | **Not implemented** (no Redis/BullMQ); customer account emails are single-attempt by design, notification mail retries only via `sweepEmailDeliveries()` |
+| Cross-surface audit (Prompt 30) | **Verified against the running stack**: portal workflows, staff workflow, notification fan-out, internal-note confidentiality, cross-customer/tenant 404s, unauthenticated 401s, cross-audience 401s and password-reset session revocation (26/27 probe checks, the single miss being a probe field-mapping bug that was corrected and re-checked). See `docs/frontend.md` §23. |
 
 ## 14. Known limitations
 

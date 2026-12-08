@@ -5,12 +5,16 @@ agents, customers, tickets, real-time conversations, a knowledge base, and an AI
 agent that answers from the workspace's own documents — with human handoff when
 the evidence is insufficient.
 
-The implementation roadmap (28 stages: foundation → auth/tenancy → RBAC →
-customers → tickets → conversations → real-time → knowledge base → documents →
+The implementation roadmap (29 stages: foundation → auth/tenancy → RBAC →
+customers → tickets → conversations → real-time foundation (the transport is
+not implemented — see *Known limitations*) → knowledge base → documents →
 RAG → agent → escalations → notifications/email → search → analytics → the
 frontend design system and screens → the customer portal and customer
-authentication → customer email verification and password recovery) is complete.
-This README describes the final state; operations and deployment live in
+authentication → customer email verification and password recovery → customer
+notifications → customer ticket attachments) is complete, and Prompt 30 added
+the final audit, polish and documentation pass described in
+[`docs/production-readiness.md` §14](docs/production-readiness.md). This README
+describes the final state; operations and deployment live in
 [`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Tech stack
@@ -133,7 +137,7 @@ Health endpoints: `GET /health` (liveness) and `GET /health/ready` (readiness,
 | `npm run db:up` / `npm run db:down` / `npm run db:memory` | Local MongoDB options |
 | `npm run db:indexes` | Idempotent index provisioning (required in production, where `autoIndex` is off) |
 | `npm run verify:health` | Liveness/readiness/error-contract checks against the real app |
-| `npm run verify:<module>` | Integration driver per module (auth, rbac, customers, tickets, conversations, kb, files, rag, agent, escalations, notifications, search, analytics, seed, models, workspaces) |
+| `npm run verify:<module>` | Integration driver per module (auth, rbac, customers, tickets, conversations, kb, files, rag, agent, escalations, notifications, search, analytics, seed, models, workspaces, validation) |
 | `npm run verify:customer-portal` | Customer portal identity/authorization driver (verification-first flow) |
 | `npm run verify:customer-email-auth` | Customer email verification, login gate, password recovery, session revocation and email-honesty driver |
 | `npm run verify:customer-notifications` | Customer/staff notification driver: fan-out, isolation, internal-note confidentiality, preferences, email + retries (91 checks) |

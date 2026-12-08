@@ -7,12 +7,16 @@
  * valid input -> 200 success envelope.
  *
  * Uses node:http against a loopback listener — no test framework needed.
+ *
+ * Server modules are imported DYNAMICALLY inside main() after PORT is set:
+ * `env.config.ts` validates and freezes process.env at module-evaluation time,
+ * so a static import would fail before this driver could supply a port (the
+ * same rule every other `verify:*` driver follows). `app.listen(0)` still binds
+ * an ephemeral port; PORT only satisfies the boot contract.
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { createApp } from '../server/src/app.js';
-import { validate } from '../server/src/core/middlewares/validate.middleware.js';
 import { z } from 'zod';
 
 const probeSchema = z.object({
@@ -20,7 +24,16 @@ const probeSchema = z.object({
   priority: z.enum(['low', 'medium', 'high']),
 });
 
-function main(): void {
+async function main(): Promise<void> {
+  // An empty PORT (some shells export one) is as invalid as a missing one:
+  // `??=` would keep it and the boot contract would reject it as "too small".
+  if (!process.env.PORT || Number(process.env.PORT) <= 0) process.env.PORT = '4063';
+
+  const [{ createApp }, { validate }] = await Promise.all([
+    import('../server/src/app.js'),
+    import('../server/src/core/middlewares/validate.middleware.js'),
+  ]);
+
   // Registered through the app's extension point so the probe sits before
   // the not-found catch-all, inside the full production pipeline.
   const app = createApp((routeApp) => {
@@ -81,4 +94,4 @@ async function runChecks(port: number): Promise<void> {
   process.exit(allPass ? 0 : 1);
 }
 
-main();
+void main();

@@ -46,10 +46,10 @@ function setWorkspace(role: WorkspaceRole = 'owner'): void {
   });
 }
 
-function renderPage(): void {
+function renderPage(routerState?: { ticketId: string }): void {
   render(
     <ToastProvider>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[routerState === undefined ? '/inbox' : { pathname: '/inbox', state: routerState }]}>
         <InboxPage />
       </MemoryRouter>
     </ToastProvider>,
@@ -409,6 +409,30 @@ describe('InboxPage', () => {
       expect.anything(),
       expect.any(AbortSignal),
     );
+  });
+
+  it('opens the thread handed over by the ticket page', async () => {
+    // `TicketHeader`'s "Conversation" action passes the ticket id as router
+    // state; the inbox must open that thread without another click.
+    renderPage({ ticketId: TEST_TICKET_ID });
+
+    expect(
+      await screen.findByText('Thanks for reaching out — checking the invoice now.'),
+    ).toBeInTheDocument();
+    expect(listConversations).toHaveBeenCalledWith(
+      'ws-1',
+      TEST_TICKET_ID,
+      { page: 1, limit: 1 },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('states that a handed-over ticket is not on the current page', async () => {
+    renderPage({ ticketId: '507f1f77bcf86cd7994390ff' });
+
+    expect(await screen.findByText('That ticket is not on this page')).toBeInTheDocument();
+    // Nothing is fetched for an id the authorized list did not return.
+    expect(listConversations).not.toHaveBeenCalled();
   });
 
   it('renders the conversation header with ticket and customer links', async () => {

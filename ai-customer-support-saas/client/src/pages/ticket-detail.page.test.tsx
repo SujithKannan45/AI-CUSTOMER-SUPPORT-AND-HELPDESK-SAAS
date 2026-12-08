@@ -83,6 +83,25 @@ describe('TicketDetailPage', () => {
     expect(await screen.findByRole('link', { name: 'Jordan Lee' })).toBeInTheDocument();
   });
 
+  it('links to the ticket conversation in the inbox', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Invoice shows the wrong total' });
+
+    // The conversation lives in the inbox; this is the reciprocal link to the
+    // inbox header's "Ticket" button. It is a read-only navigation, so every
+    // role that can read the ticket gets it.
+    expect(screen.getByRole('link', { name: 'Conversation' })).toHaveAttribute('href', '/inbox');
+  });
+
+  it('keeps the conversation link for a read-only role', async () => {
+    useRole('viewer');
+    renderPage();
+    await screen.findByRole('heading', { name: 'Invoice shows the wrong total' });
+
+    expect(screen.getByRole('link', { name: 'Conversation' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull();
+  });
+
   it('offers only the transitions the backend allows from the current status', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Invoice shows the wrong total' });
