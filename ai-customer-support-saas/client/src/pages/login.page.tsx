@@ -1,5 +1,6 @@
 import { useEffect, useRef, type JSX } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { ROUTES } from '@/app/routes/route-paths';
 import { LoadingState } from '@/components/feedback/states';
 import { ThemeToggle } from '@/layouts/components/theme-toggle';
 import { AuthShell } from '@/features/auth/components/auth-shell';
@@ -16,6 +17,8 @@ import { postLoginDestination, readNotice } from '@/features/auth/redirect';
  *   form; submitting it surfaces a concrete network error.
  * - While restoring, the panel shows a status message instead of a form that
  *   could race the session.
+ * - A customer who lands here by mistake gets one quiet link to their company's
+ *   portal (Prompt 31); staff sign-in itself is unchanged.
  */
 export function LoginPage(): JSX.Element {
   const status = useSessionStore((state) => state.status);
@@ -45,12 +48,25 @@ export function LoginPage(): JSX.Element {
       {isResolving ? (
         <LoadingState label="Checking your session…" />
       ) : (
-        <SignInForm
-          notice={notice}
-          onAuthStart={() => {
-            hasSubmitted.current = true;
-          }}
-        />
+        <>
+          <SignInForm
+            notice={notice}
+            onAuthStart={() => {
+              hasSubmitted.current = true;
+            }}
+          />
+
+          <p className="mt-8 border-t border-border pt-5 text-sm leading-6 text-muted">
+            Are you a customer?{' '}
+            <Link
+              to={ROUTES.root}
+              state={{ customer: true }}
+              className="rounded font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              Access your company&apos;s support portal
+            </Link>
+          </p>
+        </>
       )}
     </AuthShell>
   );

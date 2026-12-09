@@ -251,16 +251,39 @@ container.
 
 | Path | Access | Notes |
 | --- | --- | --- |
-| `/login` | public | real sign-in form; authenticated visitors are redirected away |
+| `/` | public | entry page (Prompt 31): staff workspace or customer portal |
+| `/login` | public | real staff sign-in form; authenticated visitors are redirected away |
 | `/reset-password?email&token` | public | password-reset form consuming the emailed token |
 | `/workspaces/select` | session only | workspace picker / empty-workspace state + creation |
-| `/`, `/dashboard` | session + workspace | `RequireAuth` → `RequireWorkspace` → `AppLayout` → lazy `DashboardPage` (Prompt 21 analytics dashboard) |
+| `/dashboard` | session + workspace | `RequireAuth` → `RequireWorkspace` → `AppLayout` → lazy `DashboardPage` (Prompt 21 analytics dashboard) |
 | `/customers` | session + workspace | customer directory (server-side search, status/archive filter, pagination) |
 | `/customers/:customerId` | session + workspace | customer detail; a malformed id renders a local invalid-link state without a request |
 | `/tickets` | session + workspace | ticket list (server-side search, status/priority filter, pagination) |
 | `/tickets/:ticketId` | session + workspace | ticket detail with the supported status/priority/resolve/reopen actions |
 | `/inbox` | session + workspace | support inbox: ticket-indexed conversation list + message thread + composer (Prompt 23) |
 | `*` | session + workspace | not-found page inside the shell |
+
+### Public entry page (Prompt 31)
+
+The `/` row above is `pages/entry.page.tsx`: a public screen with two doors,
+because the product has two audiences with separate sessions. **Staff Sign In**
+links to `/login` (unchanged). **Customer Sign In** / **Create Customer Account**
+open a "Company workspace" field, then navigate to
+`/customer/:workspaceSlug/login` or `/register`.
+
+The page never guesses or hardcodes a workspace, and it never lists
+workspaces — the API has no workspace directory (deliberately: a list would be
+an enumeration surface). The typed value is format-checked against the same
+rules as `customer-auth.validation.ts` (`features/customer-portal/workspace-slug.ts`,
+which also accepts a pasted portal link and keeps the segment after
+`/customer/`) and then confirmed with the existing public identity read
+`GET /api/v1/customer-portal/:slug` — the same call the portal's own login page
+makes. Unknown or archived portals show an inline message and no navigation;
+a network failure shows a retryable error. The staff subtree is a pathless
+layout route, so every staff URL and deep link is unchanged while `/` stays
+public. The staff sign-in page carries one quiet link back to the customer step
+(`state.customer` opens and focuses the field), and the customer portal keeps
+its own footer note that staff sign in separately.
 
 `RequireAuth` (`app/guards/require-auth.tsx`):
 
@@ -1076,7 +1099,7 @@ npm run test:watch --workspace client
 Configuration: `client/vitest.config.ts` (jsdom, React plugin, `@` alias,
 `src/test/setup.ts`). Tests live next to the code as `*.test.ts(x)`.
 
-Covered today (362 tests, 57 files):
+Covered today (377 tests, 59 files):
 
 - `Button` — label, variants, loading/disabled, click, keyboard activation.
 - `Modal` — portal/ARIA, focus in, Escape, close button, Tab containment.
@@ -1437,7 +1460,7 @@ nothing else in the shell changed:
   empty, error/retry, single read, mark-all, preference update, security-email
   copy, preference save failure and preference load failure.
 
-The suite is 362 tests (`npm test`), all passing.
+The suite is 377 tests (`npm test`), all passing.
 
 ## 22. Ticket attachment UI (Prompt 29)
 
@@ -1511,7 +1534,7 @@ fixed, and what it verified:
   (the pattern the other drivers use), and is exposed as
   `npm run verify:validation`.
 - **Documentation corrected.** The customer portal is no longer described as
-  "not implemented", the test counts are the real ones (362 tests / 57 files),
+  "not implemented", the test counts are the real ones (377 tests / 59 files),
   the index script's collection count matches the registry (21) and the honest
   external-dependency status lives in `docs/production-readiness.md` §14.
 - **Verified as-is (no change needed):** design tokens and spacing rhythm across

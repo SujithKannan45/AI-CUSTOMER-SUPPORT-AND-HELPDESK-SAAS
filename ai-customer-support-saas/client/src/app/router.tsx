@@ -7,6 +7,7 @@ import { RequireCustomerAuth } from '@/app/guards/require-customer-auth';
 import { RequireWorkspace } from '@/app/guards/require-workspace';
 import { CustomerPortalLayout } from '@/layouts/customer-portal-layout';
 import { ROUTES } from '@/app/routes/route-paths';
+import { EntryPage } from '@/pages/entry.page';
 import { LoginPage } from '@/pages/login.page';
 import { ResetPasswordPage } from '@/pages/reset-password.page';
 import { WorkspacesSelectPage } from '@/pages/workspaces-select.page';
@@ -87,11 +88,16 @@ const CustomerResetPasswordPage = lazy(() =>
 /**
  * Route map.
  *
- * - Public: `/login` and `/reset-password` (the emailed token destination).
+ * - Public: `/` (the Prompt 31 entry page — staff workspace or customer
+ *   portal), `/login` and `/reset-password` (the emailed token destination).
+ *   `/` no longer renders the staff shell, so an anonymous visitor is never
+ *   pushed into staff sign-in without a choice.
  * - `/workspaces/select` requires a session but NOT a workspace — it is the
  *   destination for accounts without an active membership.
  * - Everything else sits inside `RequireAuth` → `RequireWorkspace` →
  *   `AppLayout`, so neither protected content nor a tenant-less shell renders.
+ *   That staff subtree is a PATHLESS layout route, so every staff URL
+ *   (`/dashboard`, `/tickets`, …) is unchanged while `/` stays public.
  * - `/customers` and `/tickets` (Prompt 22) are workspace-scoped: their pages
  *   read the active workspace from the store and the server re-authorizes every
  *   request.
@@ -103,6 +109,8 @@ const CustomerResetPasswordPage = lazy(() =>
  *   bundle.
  */
 const router = createBrowserRouter([
+  /* Public entry point (Prompt 31): staff workspace or a company portal. */
+  { path: ROUTES.root, element: <EntryPage /> },
   { path: ROUTES.login, element: <LoginPage /> },
   { path: ROUTES.resetPassword, element: <ResetPasswordPage /> },
   /*
@@ -146,7 +154,10 @@ const router = createBrowserRouter([
     ),
   },
   {
-    path: ROUTES.root,
+    /*
+     * Staff application (pathless layout: `/` is the public entry page above).
+     * Absolute child paths keep every existing staff URL and deep link intact.
+     */
     element: (
       <RequireAuth>
         <RequireWorkspace>
@@ -155,7 +166,6 @@ const router = createBrowserRouter([
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <DashboardPage /> },
       { path: 'dashboard', element: <DashboardPage /> },
       { path: 'customers', element: <CustomersPage /> },
       { path: 'customers/:customerId', element: <CustomerDetailPage /> },

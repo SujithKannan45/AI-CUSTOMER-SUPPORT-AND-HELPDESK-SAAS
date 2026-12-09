@@ -113,6 +113,11 @@ MONGODB_URI=mongodb://127.0.0.1:27777/ai_support_saas npm run seed:dev
 npm run dev                      # API :8000 + SPA :5173
 ```
 
+Open `http://localhost:5173/` — the entry page offers staff sign-in and the
+customer portal. Customers reach their company portal at
+`/customer/<workspace-slug>/login` (seeded workspaces include `acme-support`);
+the entry page's "Company workspace" field resolves the same route.
+
 Dev logins (throwaway password `dev-password-123`): `ada@acme.test` (owner),
 `grant@acme.test` (admin), `abe@acme.test` (agent) in *Acme Support*, and
 `nia@globex.test` (owner) in *Globex Helpdesk*.

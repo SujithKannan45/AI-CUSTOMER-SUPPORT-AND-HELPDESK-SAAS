@@ -31,6 +31,9 @@ claim about a service that has not been exercised.
 Two processes serve traffic: the API (`server/dist/server.js`) and the static
 SPA (nginx container or CloudFront). There is no separate worker process.
 
+Public entry: `/` (Prompt 31) offers staff sign-in and the customer portal; it
+is the only page an anonymous visitor needs to know.
+
 Staff routes: `/login`, `/reset-password`, `/workspaces/select`, `/dashboard`,
 `/customers`, `/customers/:id`, `/tickets`, `/tickets/:id`, `/inbox`,
 `/knowledge-base`, `/ai`.
@@ -311,7 +314,7 @@ is returned in error bodies and on the response header.
 
 1. `npm ci` (lockfile-exact),
 2. `npm run typecheck`, `npm run lint`,
-3. `npm run test --workspace client` (Vitest, 362 tests),
+3. `npm run test --workspace client` (Vitest, 377 tests),
 4. `npm run build` (server `tsc` + client Vite),
 5. backend integration drivers against ephemeral MongoDB:
    `verify:health`, `verify:rbac`, `verify:analytics`.
@@ -326,7 +329,7 @@ service) after review. Never deploy from a branch without the CI job passing.
 
 ### Implemented and verified here
 
-- TypeScript, ESLint, 362 frontend tests and production builds (see §Final report).
+- TypeScript, ESLint, 377 frontend tests and production builds (see §Final report).
 - Auth: bcrypt cost 12, JWT access/refresh rotation with reuse detection, HttpOnly
   cookies, logout invalidation, 401/403/404 concealment.
 - Tenant isolation across customers, tickets, conversations, messages, KB,
